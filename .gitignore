@@ -1,0 +1,6 @@
+node_modules/
+.pi/
+.env*
+*.log
+auth.json*
+gpt-accounts.json*

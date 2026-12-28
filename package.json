@@ -1,0 +1,29 @@
+{
+  "name": "pi-gpt-accounts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Switch the shared ChatGPT OAuth account for openai-codex in Pi.",
+  "keywords": ["pi-package", "pi-extension", "openai-codex"],
+  "engines": { "node": ">=22.19" },
+  "pi": { "extensions": ["./index.ts"] },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "proper-lockfile": "4.1.2"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": { "optional": true },
+    "@earendil-works/pi-coding-agent": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/proper-lockfile": "4.1.4",
+    "typescript": "5.9.3"
+  }
+}
