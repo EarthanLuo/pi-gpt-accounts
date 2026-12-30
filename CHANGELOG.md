@@ -6,6 +6,7 @@
 - Move the personal quota widget, cache, manual refresh and automatic checks from `pi-gpt-quota` into this package. Use `/gpt` → **Personal quota** instead of `/quota`. No backup queries, automatic switching, new credentials, settings or migration.
 - Clear old usage on observed account changes and unreadable stores. Do not share usage over the event bus. Keep the payload-free `pi-gpt-accounts:changed` notification for compatibility.
 - Upgrade `pi-gpt-quota` to 0.3.0 as well if installed, so it only queries the community forecast and does not duplicate usage requests.
+- Use English for account status, prompts, warnings and diagnostics. Move screenshots to `asserts/`.
 
 ## [0.2.0]
 

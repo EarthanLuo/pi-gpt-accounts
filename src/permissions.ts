@@ -47,6 +47,6 @@ export async function checkPermissions(dir: string, stages: string[], signal?: A
 		});
 	} catch {
 		signal?.throwIfAborted();
-		throw new AccountError("无法确认 Windows 私有目录权限。请使用本机 NTFS 私有目录和继承权限，勿放宽现有权限。");
+		throw new AccountError("Cannot verify Windows private directory permissions. Use a local NTFS private directory with inherited permissions and do not loosen existing permissions.");
 	}
 }

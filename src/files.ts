@@ -16,10 +16,10 @@ function revision(path: string) {
 	const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
 	if (!stat) return undefined;
 	if (!stat.isFile() || stat.nlink !== 1n || (process.getuid && stat.uid !== BigInt(process.getuid()))) {
-		throw new AccountError("不支持链接或其他用户管理的账号文件。");
+		throw new AccountError("Linked or other-user-managed account files are not supported.");
 	}
-	if (!(stat.mode & 0o200n)) throw new AccountError("账号文件为只读，已停止操作。");
-	if (stat.size > MAX_BYTES) throw new AccountError("账号文件过大，已停止操作。");
+	if (!(stat.mode & 0o200n)) throw new AccountError("The account file is read-only. Stopped.");
+	if (stat.size > MAX_BYTES) throw new AccountError("The account file is too large. Stopped.");
 	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
@@ -47,14 +47,14 @@ function read(path: string, optional: boolean) {
 		const stamp = revision(path);
 		if (!stamp) {
 			if (optional) return { stamp, data: {} as Json };
-			throw new AccountError("未找到 Pi 授权文件，请重启标准 Pi 后再试。");
+			throw new AccountError("Pi authorization file not found. Restart standard Pi and try again.");
 		}
 		const data = parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
 		if (revision(path) !== stamp) stale();
 		return { stamp, data };
 	} catch (error) {
 		if (error instanceof AccountError) throw error;
-		throw new AccountError(optional ? "无法读取 gpt-accounts.json，请检查别名文件。" : "无法读取 auth.json，请检查 Pi 授权文件。");
+		throw new AccountError(optional ? "Cannot read gpt-accounts.json. Check the alias file." : "Cannot read auth.json. Check the Pi authorization file.");
 	}
 }
 
@@ -64,14 +64,14 @@ function stage(path: string, before: ReturnType<typeof read>) {
 	const tmp = `${path}.${randomUUID()}.tmp`;
 	let fd: number | undefined;
 	try { fd = openSync(tmp, "wx", 0o600); }
-	catch { throw new AccountError("无法准备保存文件，请检查目录权限和可用空间。"); }
+	catch { throw new AccountError("Cannot prepare the save file. Check directory permissions and free space."); }
 	let committed = false;
 	return {
 		name: basename(tmp),
 		replace(data: Json, check: () => void) {
 			let text = JSON.stringify(data, null, 2);
 			if (Buffer.byteLength(text) > MAX_BYTES) text = JSON.stringify(data);
-			if (Buffer.byteLength(text) > MAX_BYTES || fd === undefined) throw new AccountError("账号文件过大，已停止操作。");
+			if (Buffer.byteLength(text) > MAX_BYTES || fd === undefined) throw new AccountError("The account file is too large. Stopped.");
 			writeFileSync(fd, text);
 			fsyncSync(fd);
 			closeSync(fd);
@@ -122,7 +122,7 @@ async function acquire(path: string, signal?: AbortSignal) {
 		} catch (e) {
 			const code = (e as NodeJS.ErrnoException).code;
 			if ((code !== "ELOCKED" && !(code === "EPERM" && process.platform === "win32")) || Date.now() >= deadline) {
-				throw new AccountError("无法锁定 Pi 授权文件，请检查权限或等其他窗口完成操作。");
+				throw new AccountError("Cannot lock the Pi authorization file. Check permissions or wait for other windows to finish.");
 			}
 			await sleep(delay, undefined, { signal });
 		}
@@ -139,7 +139,7 @@ export function accountFiles(dir: string) {
 		async update<T>(kind: Action["kind"], change: (auth: Json, labels: Json, labelsCurrent: () => boolean) => Promise<{
 			auth?: Json; labels?: Json; result: T; rotated?: boolean; preserveRotation?: boolean;
 		}>, signal?: AbortSignal): Promise<T> {
-			if (!revision(authPath)) throw new AccountError("未找到 Pi 授权文件，请重启标准 Pi 后再试。");
+			if (!revision(authPath)) throw new AccountError("Pi authorization file not found. Restart standard Pi and try again.");
 			const lock = await acquire(authPath, signal);
 			let authStage: ReturnType<typeof stage> | undefined;
 			let labelStage: ReturnType<typeof stage> | undefined;
@@ -155,7 +155,7 @@ export function accountFiles(dir: string) {
 				};
 				const checkBoth = () => { checkAuth(); if (!labelsCurrent()) stale(); };
 				if (kind === "switch" && Buffer.byteLength(JSON.stringify(auth.data)) > MAX_BYTES - 65_536) {
-					throw new AccountError("授权文件没有足够的续期空间，已停止操作。");
+					throw new AccountError("The authorization file has no room for renewal. Stopped.");
 				}
 				if (kind !== "rename") authStage = stage(authPath, auth);
 				if (kind === "rename" || kind === "add" || kind === "remove") labelStage = stage(labelsPath, labels);
@@ -173,14 +173,14 @@ export function accountFiles(dir: string) {
 					if (next.labels && kind !== "add") {
 						try { labelStage!.replace(next.labels, next.auth ? lock.check : check); }
 						catch (error) {
-							if (next.auth) throw new AccountError("备用授权已移除，但别名未清理。请用 /gpt 核对，不要重复移除。");
+							if (next.auth) throw new AccountError("The backup authorization was removed, but its alias was not cleaned up. Check with /gpt and do not repeat the removal.");
 							throw error;
 						}
 					}
 				} catch (error) {
-					if (next.rotated) throw new AccountError("续期已返回，但新授权未能保存。请用 /gpt 核对并重新授权，勿重复切换。");
+					if (next.rotated) throw new AccountError("The renewal returned, but the new authorization could not be saved. Check with /gpt and reauthorize; do not repeat the switch.");
 					if (error instanceof AccountError) throw error;
-					throw new AccountError("保存失败，未替换授权；可能留有未使用的别名。请检查文件权限和可用空间。");
+					throw new AccountError("Save failed; authorization was not replaced. An unused alias may remain. Check file permissions and free space.");
 				}
 				return next.result;
 			} finally {

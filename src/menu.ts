@@ -6,7 +6,7 @@ import { sameAccount, stale } from "./domain.ts";
 import { signIn } from "./login.ts";
 import { online } from "./access.ts";
 
-const ADD = "＋ Add account";
+const ADD = "+ Add account";
 const QUOTA = "Personal quota";
 const SWITCH = "Switch to this account";
 const RENAME = "Rename";
@@ -14,8 +14,8 @@ const LOGIN = "Reauthorize";
 const REMOVE = "Remove backup account";
 const PREVIOUS = "Previous page";
 const NEXT = "Next page";
-const status = { fresh: "未过期", expiring: "即将到期", expired: "已过期" };
-const row = (p: Profile, current: boolean) => `${current ? "当前" : "备用"} · ${p.name} · ${status[p.status]}`;
+const status = { fresh: "Valid", expiring: "Expiring soon", expired: "Expired" };
+const row = (p: Profile, current: boolean) => `${current ? "Current" : "Backup"} · ${p.name} · ${status[p.status]}`;
 
 export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OAuthAuth, lifetime: AbortSignal,
 	args: string, openQuota: () => Promise<void>) {
@@ -30,23 +30,23 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 			work = Promise.resolve().then(commit);
 			void work.then(() => done(), () => done());
 			return {
-				render: width => new Text(cancel.signal.aborted ? "正在结束操作…" :
-					`正在核对并保存账号 · ${hint} 取消等待\n已发出的续期会完成并保存，取消后不切换。`, 1, 0).render(width),
+				render: width => new Text(cancel.signal.aborted ? "Finishing operation…" :
+					`Verifying and saving account · ${hint} cancel wait\nA renewal already sent will finish and be saved; cancelling will not switch.`, 1, 0).render(width),
 				invalidate() {},
 				handleInput(data) {
 					if (keys.matches(data, "tui.select.cancel")) { cancel.abort(); tui.requestRender(); }
 				},
 			};
 		});
-		if (!work) throw new AccountError("未启动账号操作。");
+		if (!work) throw new AccountError("Account operation did not start.");
 		try { return await work; }
 		catch (error) {
-			if (cancel.signal.aborted && !(error instanceof AccountError)) throw new AccountError("已取消等待，未提交更改。");
+			if (cancel.signal.aborted && !(error instanceof AccountError)) throw new AccountError("Stopped waiting; no changes were committed.");
 			throw error;
 		}
 	}
 	async function askName(title: string, others: readonly Profile[]) {
-		let hint = "仅用非敏感别名，勿填邮箱或密钥";
+		let hint = "Use a non-sensitive alias only; do not enter an email or key";
 		while (!signal.aborted) {
 			const name = (await ui.input(`${title}\n${hint}`, "work", { signal }))?.trim();
 			if (!name) return;
@@ -57,7 +57,7 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 	async function confirm(title: string, action: string) {
 		return await ui.select(title, ["Back", action], { signal, blockedKind: "permission" }) === action;
 	}
-	let notice = args.trim() ? "\n已忽略参数，请从菜单选择。" : "";
+	let notice = args.trim() ? "\nArguments ignored. Choose from the menu." : "";
 	let page = 0;
 	while (!signal.aborted) {
 		getAuth();
@@ -73,21 +73,21 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 			const label = row(p, p === active);
 			return visibleWidth(label) <= width ? label : truncateToWidth(`${i + 1}. ${label}`, width);
 		});
-		const title = `GPT 账号 · 同一 Pi 目录的所有窗口${active ? "" : "\n当前未登录，首次添加将设为当前账号。"}${notice}`;
+		const title = `GPT accounts · all windows in the same Pi directory${active ? "" : "\nNot signed in. The first account added becomes current."}${notice}`;
 		const navigation = [...(page ? [PREVIOUS] : []), ...(page + 1 < pages ? [NEXT] : [])];
-		const choice = await ui.select(title + (pages > 1 ? `\n${page + 1}/${pages} · 共 ${profiles.length} 个账号` : ""), [...rows, ADD, ...navigation, QUOTA], { signal });
+		const choice = await ui.select(title + (pages > 1 ? `\n${page + 1}/${pages} · ${profiles.length} accounts` : ""), [...rows, ADD, ...navigation, QUOTA], { signal });
 		notice = "";
 		if (!choice || signal.aborted) return;
 		if (choice === NEXT || choice === PREVIOUS) { page += choice === NEXT ? 1 : -1; continue; }
 		if (choice === QUOTA) { await openQuota(); continue; }
 		if (choice === ADD) {
 			while (!signal.aborted) {
-				const name = await askName(active ? "添加备用账号" : "添加当前账号", profiles);
+				const name = await askName(active ? "Add backup account" : "Add current account", profiles);
 				if (!name || signal.aborted) break;
 				const login = await signIn(ctx, getAuth(), name, signal);
 				if (!login) continue;
 				const result = await save(() => store.add(name, login, state));
-				return result.activated ? `已添加并设为当前账号「${name}」。` : `已添加备用账号「${name}」，当前账号不变。`;
+				return result.activated ? `Added "${name}" and made it current.` : `Added backup account "${name}". The current account did not change.`;
 			}
 			continue;
 		}
@@ -96,33 +96,33 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 		const current = target === active;
 		const actions = current ? [RENAME, LOGIN] : [SWITCH, RENAME, LOGIN, REMOVE];
 		while (!signal.aborted) {
-			const action = await ui.select(`GPT 账号\n${row(target, current)}`, actions, { signal });
+			const action = await ui.select(`GPT accounts\n${row(target, current)}`, actions, { signal });
 			if (!action || signal.aborted) break;
 			if (action === RENAME) {
-				const name = await askName(`重命名「${target.name}」`, profiles.filter(p => p !== target));
+				const name = await askName(`Rename "${target.name}"`, profiles.filter(p => p !== target));
 				if (!name || signal.aborted) continue;
 				const result = await save(() => store.rename(target, name, state));
-				return result.changed ? `已重命名为「${name}」。` : "别名未变。";
+				return result.changed ? `Renamed to "${name}".` : "Alias unchanged.";
 			}
 			if (action === LOGIN) {
 				const login = await signIn(ctx, getAuth(), target.name, signal);
 				if (!login) continue;
 				await save(() => store.login(target, login, state));
-				return `已更新「${target.name}」的授权，未切换账号。`;
+				return `Updated authorization for "${target.name}" without switching accounts.`;
 			}
 			if (action === REMOVE) {
-				if (!await confirm(`移除「${target.name}」？\n同一 Pi 目录将删除此备用授权，需重新登录。不撤销远端授权。`, "Confirm removal")) continue;
+				if (!await confirm(`Remove "${target.name}"?\nThis deletes the backup authorization for the same Pi directory; you must sign in again. It does not revoke the remote authorization.`, "Confirm removal")) continue;
 				await save(() => store.remove(target, state));
-				return `已移除备用账号「${target.name}」。`;
+				return `Removed backup account "${target.name}".`;
 			}
 			if (action === SWITCH) {
-				const renewal = target.status === "fresh" ? "" : "\n将先联网续期。";
-				if (!await confirm(`切换账号 · ${active?.name ?? "未登录"} → ${target.name}\n同一 Pi 目录的所有窗口：后续 Codex 请求可能携带已有对话。已发请求不重放。${renewal}`, "Confirm switch")) continue;
+				const renewal = target.status === "fresh" ? "" : "\nWill renew online first.";
+				if (!await confirm(`Switch account · ${active?.name ?? "signed out"} → ${target.name}\nAll windows in the same Pi directory: later Codex requests may carry existing conversation. Sent requests are not replayed.${renewal}`, "Confirm switch")) continue;
 				const oauth = getAuth();
 				const result = await save(() => store.use(target, online() ? oauth.refresh : undefined, state));
-				if (result.changed && !result.activated) throw new AccountError("已保存续期结果，但未切换。请核对当前窗口状态。");
+				if (result.changed && !result.activated) throw new AccountError("Renewal result was saved, but the account was not switched. Check the current window state.");
 				if (!sameAccount(store.list().active, target)) stale();
-				return result.changed ? `已切换到「${target.name}」。` : `「${target.name}」已是当前账号。`;
+				return result.changed ? `Switched to "${target.name}".` : `"${target.name}" is already the current account.`;
 			}
 		}
 	}

@@ -31,11 +31,8 @@ function fonts(systemRoot) {
     process.env.DISABLE_SYSTEM_FONTS_LOAD = "1";
     const canvas = require("@napi-rs/canvas");
     const fontDir = join(systemRoot, "Fonts");
-    for (const [family, files] of [["FixtureMono", ["consola.ttf", "cour.ttf"]],
-      ["FixtureCjk", ["msyh.ttc", "simsun.ttc", "simhei.ttf"]]]) {
-      if (!files.some(name => canvas.GlobalFonts.registerFromPath(join(fontDir, name), family))) {
-        throw new Error("Capture requires Windows monospace and Simplified Chinese system fonts");
-      }
+    if (!["consola.ttf", "cour.ttf"].some(name => canvas.GlobalFonts.registerFromPath(join(fontDir, name), "FixtureMono"))) {
+      throw new Error("Capture requires Windows monospace system fonts");
     }
     canvasModule = canvas;
   }
@@ -82,14 +79,13 @@ export function capture(term, title, allowed, systemRoot) {
       ctx.fillRect(x, y, span, height);
       const chars = cell.getChars();
       if (cell.isInvisible() || !chars) continue;
-      const family = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u.test(chars) ? "FixtureCjk" : "FixtureMono";
       ctx.save();
       ctx.beginPath();
       ctx.rect(x, y, span, height);
       ctx.clip();
       ctx.globalAlpha = cell.isDim() ? 0.6 : 1;
       ctx.fillStyle = ink;
-      ctx.font = `${cell.isItalic() ? "italic " : ""}${cell.isBold() ? "bold " : ""}16px ${family}`;
+      ctx.font = `${cell.isItalic() ? "italic " : ""}${cell.isBold() ? "bold " : ""}16px FixtureMono`;
       ctx.fillText(chars, x, y + 17, span);
       if (cell.isUnderline()) ctx.fillRect(x, y + 19, span, 1);
       if (cell.isStrikethrough()) ctx.fillRect(x, y + 11, span, 1);

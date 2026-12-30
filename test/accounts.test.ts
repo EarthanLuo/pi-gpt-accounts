@@ -15,12 +15,12 @@ test("existing login is main; add, switch, restart and switch back retain the ne
 	const store = accountStore(dir);
 	assert.equal(store.list().active?.name, "main");
 	const b = fake("workspace-B");
-	await store.add("备用", b);
+	await store.add("backup", b);
 	same(read(path)[PROVIDER], auth[PROVIDER]);
 	const [first, second] = store.list().profiles;
 	await store.use(second);
 	same(read(path)[PROVIDER], b);
-	assert.equal(accountStore(dir).list().active?.name, "备用");
+	assert.equal(accountStore(dir).list().active?.name, "backup");
 	const newer = fake("workspace-B", 2);
 	writeFileSync(path, JSON.stringify({ ...read(path), [PROVIDER]: newer }));
 	await store.use(first);
@@ -43,9 +43,9 @@ test("expired backup: refresh failures are redacted, cannot change identity or r
 	const [a, b] = store.list().profiles;
 	assert.equal(b.status, "expired");
 	const before = readFileSync(path, "utf8");
-	await assert.rejects(store.use(b), /离线/);
+	await assert.rejects(store.use(b), /offline/i);
 	await assert.rejects(store.use(b, async () => { throw new Error("secret"); }), error =>
-		error instanceof AccountError && !error.message.includes("secret") && error.message.includes("重新授权"));
+		error instanceof AccountError && !error.message.includes("secret") && error.message.includes("reauthorize"));
 	await assert.rejects(store.use(b, async () => fake("workspace-A")), AccountError);
 	await assert.rejects(store.use(b, async () => fake("workspace-B", 1, undefined, "another-member")), AccountError);
 	same(readFileSync(path, "utf8"), before);
@@ -88,13 +88,13 @@ test("reject duplicate workspace, colliding aliases, mismatched re-login and sta
 	await assert.rejects(store.login(b, fake("workspace-B", 2, undefined, "another-member")), AccountError);
 	await assert.rejects(store.remove(a), AccountError);
 	same(readFileSync(path, "utf8"), before);
-	await store.rename(a, "常用");
-	assert.equal(store.list().active?.name, "常用");
+	await store.rename(a, "daily");
+	assert.equal(store.list().active?.name, "daily");
 	const login = fake("workspace-B", 2);
 	await store.login(b, login);
 	await store.use(b);
 	same(read(path)[PROVIDER], login);
-	await assert.rejects(store.remove(a), /变化/);
+	await assert.rejects(store.remove(a), /changed/);
 	await store.remove(store.list().profiles[1]);
 	assert.deepEqual(store.list().profiles.map(p => p.name), ["second"]);
 });

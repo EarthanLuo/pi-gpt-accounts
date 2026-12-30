@@ -127,7 +127,7 @@ scenario("add: failed authorization replacement retains the original login", asy
 	const s = setup();
 	const before = snapshot(s);
 	const backup = s.track(fake("workspace-B"));
-	await failIO(t, s, { renameTo: s.path }, () => s.store.add(backupAlias, backup), /保存失败.*未替换授权/);
+	await failIO(t, s, { renameTo: s.path }, () => s.store.add(backupAlias, backup), /Save failed.*authorization was not replaced/);
 	same(fs.readFileSync(s.path), before.auth, "Failed add changed the authorization file");
 	// An unused alias is allowed, but the backup must not appear as a saved account.
 	const listed = s.store.list();
@@ -138,7 +138,7 @@ scenario("add: failed authorization replacement retains the original login", asy
 scenario("rename: failed alias replacement preserves the previous alias and authorization", async t => {
 	const s = await seeded();
 	const before = snapshot(s);
-	await failIO(t, s, { renameTo: s.labelsPath }, () => s.store.rename(s.target, "renamed"), /保存失败/);
+	await failIO(t, s, { renameTo: s.labelsPath }, () => s.store.rename(s.target, "renamed"), /Save failed/);
 	same(snapshot(s), before, "Failed rename modified persisted state");
 	artifacts(s);
 });
@@ -146,7 +146,7 @@ scenario("rename: failed alias replacement preserves the previous alias and auth
 scenario("switch: a partial write does not replace or discard either credential", async t => {
 	const s = await seeded();
 	const before = snapshot(s);
-	await failIO(t, s, { writing: s.backup.refresh }, () => s.store.use(s.target), /保存失败.*未替换授权/);
+	await failIO(t, s, { writing: s.backup.refresh }, () => s.store.use(s.target), /Save failed.*authorization was not replaced/);
 	same(snapshot(s), before, "Failed switch modified persisted state");
 	artifacts(s);
 });
@@ -154,7 +154,7 @@ scenario("switch: a partial write does not replace or discard either credential"
 scenario("remove: a failed alias cleanup reports that authorization removal already committed", async t => {
 	const s = await seeded();
 	const before = snapshot(s);
-	await failIO(t, s, { renameTo: s.labelsPath }, () => s.store.remove(s.target), /已移除.*别名.*未清理/);
+	await failIO(t, s, { renameTo: s.labelsPath }, () => s.store.remove(s.target), /removed.*alias.*not cleaned up/);
 	const expected = { ...s.auth };
 	delete expected[s.key];
 	same(readAuth(s), expected, "Removal did not commit exactly the targeted backup deletion");
@@ -170,7 +170,7 @@ scenario("renewal: a write failure after refresh retains local state and reports
 	await failIO(t, s, { writing: renewed.refresh }, () => s.store.use(s.target, async () => {
 		refreshes++;
 		return renewed;
-	}), /续期.*未能保存.*重新授权/);
+	}), /renewal.*could not be saved.*reauthorize/i);
 	check(refreshes === 1, "Refresh did not complete exactly once");
 	same(snapshot(s), before, "Unsaved rotation modified persisted state");
 	artifacts(s);
@@ -191,7 +191,7 @@ scenario("renewal: an external write bypassing the lock wins over a pending swit
 		return renewed;
 	}));
 	check(wrote, "External writer did not run during refresh");
-	outcome(s, error, /续期.*未能保存/);
+	outcome(s, error, /renewal.*could not be saved/i);
 	same(fs.readFileSync(s.path, "utf8"), externalText, "Switch overwrote the external writer's state");
 	same(readLabels(s), before.labels, "Rejected switch modified persisted aliases");
 	artifacts(s);

@@ -10,7 +10,7 @@ import { observe } from "./src/sync.ts";
 const KEY = "pi-gpt-accounts";
 
 function codex(ctx: ExtensionContext, dir: string) {
-	if (!main(ctx)) throw new AccountError("请在 Pi 主交互终端使用 /gpt。");
+	if (!main(ctx)) throw new AccountError("Use /gpt in the main Pi interactive terminal.");
 	const registry = ctx.modelRegistry;
 	// Pi 1.12 has no public binding check. Read only the backend path metadata;
 	// never call private methods or assume an SDK host uses the default store.
@@ -20,14 +20,14 @@ function codex(ctx: ExtensionContext, dir: string) {
 	const path = store?.authPath;
 	if (VERSION !== "1.12.0" || typeof path !== "string" || store?.storage?.authPath !== path ||
 		typeof store.storage.withLockAsync !== "function" || resolve(path) !== resolve(dir, "auth.json") || getAgentDir() !== dir) {
-		throw new AccountError("无法确认授权存储。仅支持 Pi 1.12.0 标准文件存储。");
+		throw new AccountError("Cannot verify the authorization store. Only Pi 1.12.0 standard file storage is supported.");
 	}
 	const provider = registry.getProvider(PROVIDER);
 	const source = registry.getProviderAuthStatus(PROVIDER).source;
 	if (!provider?.auth.oauth || provider.baseUrl !== OFFICIAL || (source && source !== "stored") ||
 		registry.getRegisteredProviderIds().includes(PROVIDER) || registry.getAll().some(m => m.provider === PROVIDER &&
 			(m.baseUrl !== OFFICIAL || m.api !== "openai-codex-responses"))) {
-		throw new AccountError("仅支持 Pi 内置的官方 openai-codex，不能切换自定义接口或临时密钥。");
+		throw new AccountError("Only Pi's built-in official openai-codex is supported. Custom endpoints or temporary keys cannot be switched.");
 	}
 	return provider.auth.oauth;
 }
@@ -39,7 +39,7 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 	let running: Promise<void> | undefined;
 	function check(context: ExtensionContext) {
 		signal.throwIfAborted();
-		if (!context.isIdle()) throw new AccountError("请等当前操作结束，或先按 Esc 停止重试。");
+		if (!context.isIdle()) throw new AccountError("Wait for the current operation to finish, or press Esc to stop retrying.");
 		return codex(context, dir);
 	}
 	let availability: AbortController | undefined;
@@ -55,7 +55,7 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 		}).catch(() => undefined).then(result => {
 			if (signal.aborted || job.signal.aborted) return;
 			availability = undefined;
-			if (!result || result.aborted || result.errors.size) ctx.ui.notify("模型列表未同步。请用 /reload 核对。", "warning");
+			if (!result || result.aborted || result.errors.size) ctx.ui.notify("The model list is out of sync. Check with /reload.", "warning");
 		});
 	}
 	// Keep the last valid observation across transient read failures for the public
@@ -79,7 +79,7 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 		if (reset) quota.accountChanged();
 		else if (renewed && known) quota.credentialsChanged();
 		if (initial || reset || renamed) {
-			ctx.ui.setStatus(KEY, !state ? "GPT: 状态未知" : state.active ? `GPT: ${state.active.name}` : "GPT: 未登录");
+			ctx.ui.setStatus(KEY, !state ? "GPT: status unknown" : state.active ? `GPT: ${state.active.name}` : "GPT: signed out");
 		}
 		if (changed) invalidate(!!state.active);
 	});
@@ -93,15 +93,15 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 			});
 			if (!message || signal.aborted) return;
 			const state = watcher.sync();
-			if (!state) throw new AccountError("操作已提交，但无法核对最新状态。请用 /gpt 检查。");
+			if (!state) throw new AccountError("The operation was submitted, but the latest state could not be verified. Check with /gpt.");
 			if (!signal.aborted) command.ui.notify(message, "info");
 		} catch (error) {
-			if (!signal.aborted) command.ui.notify(error instanceof AccountError ? error.message : "结果未确认，请先用 /gpt 核对，勿重复操作。", "error");
+			if (!signal.aborted) command.ui.notify(error instanceof AccountError ? error.message : "Outcome not confirmed. Check with /gpt first and do not repeat the operation.", "error");
 		}
 	}
 	return {
 		async open(args: string, command: ExtensionContext) {
-			if (running) return command.ui.notify("已有账号操作进行中。", "warning");
+			if (running) return command.ui.notify("An account operation is already running.", "warning");
 			running = run(args, command);
 			try { await running; } finally { running = undefined; }
 		},
@@ -133,7 +133,7 @@ export default function gptAccounts(pi: ExtensionAPI) {
 	});
 	pi.on("session_shutdown", stop);
 	pi.registerCommand("gpt", {
-		description: "管理同一 Pi 目录的 ChatGPT 账号，查看或刷新当前账号额度",
+		description: "Manage ChatGPT accounts for the same Pi directory and view or refresh the current account's quota",
 		async handler(args, ctx) {
 			if (session && main(ctx)) await session.open(args, ctx);
 		},

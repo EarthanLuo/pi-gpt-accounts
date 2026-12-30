@@ -15,16 +15,16 @@ const testDir = import.meta.dirname;
 const repo = dirname(testDir);
 const provider = "openai-codex";
 const enter = "\r", esc = "\x1b", down = "\x1b[B", up = "\x1b[A";
-const rootTitle = /^GPT 账号 · 同一 Pi 目录的所有窗口$/u;
-const rootPrefix = /^GPT 账号 · 同一 Pi\b/u;
-const ignoredNotice = "已忽略参数，请从菜单选择。";
+const rootTitle = /^GPT accounts · all windows in the same Pi directory$/u;
+const rootPrefix = /^GPT accounts ·/u;
+const ignoredNotice = "Arguments ignored. Choose from the menu.";
 const wide = { cols: 80, rows: 30 };
-const add = "＋ Add account", use = "Switch to this account", rename = "Rename", login = "Reauthorize", remove = "Remove backup account";
+const add = "+ Add account", use = "Switch to this account", rename = "Rename", login = "Reauthorize", remove = "Remove backup account";
 const back = "Back", confirmSwitch = "Confirm switch", confirmRemoval = "Confirm removal";
 const selectorHint = /↑↓[^\n]*navigate[^\n]*select[^\n]*cancel/i;
 const inputHint = /\bsubmit\b.*\bcancel\b/i;
-const authTitle = /^登录 ChatGPT · (?:discarded|work|office)$/u;
-const authHint = "也可粘贴回调网址并按 Enter（输入隐藏）。";
+const authTitle = /^Sign in to ChatGPT · (?:discarded|work|office)$/u;
+const authHint = "You can also paste the callback";
 const captureMode = process.argv[3] === "--capture";
 const parked = id => `pi-gpt-accounts:${hash(id)}`;
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 24);
@@ -32,7 +32,7 @@ const a = fake("workspace-A"), b = fake("workspace-B"), renewed = fake("workspac
 const unrelated = { type: "api_key", key: "unrelated-fixture" };
 const fixtureEvents = new Set(["preflight", "isolated", "startup", "unlock", "safe-dialog", "callback-blocked", "exchange-1",
   "exchange-2", "lock", "shutdown-reload", "reload", "usage", "advanced", "shutdown-quit"]);
-let step = "参数或本地依赖";
+let step = "arguments or local dependencies";
 let close = () => {};
 let failure = ""; // Only fixed labels belong in public diagnostics.
 const need = (ok, label) => { if (!ok) { failure = label; throw new Error("TUI acceptance assertion failed"); } };
@@ -43,11 +43,11 @@ function stop(code) {
 }
 function reportFailure(label = failure) {
   // No exception objects/stacks, argv, PTY output, URLs, paths, fixture contents or credentials.
-  writeFileSync(2, `Pi TUI 验收未通过：${step}${label ? `：${label}` : ""}。\n`);
+  writeFileSync(2, `Pi TUI acceptance failed: ${step}${label ? `: ${label}` : ""}.\n`);
 }
 for (const event of ["uncaughtException", "unhandledRejection"]) {
   process.once(event, () => {
-    try { reportFailure("测试运行器出现异步错误"); } finally { stop(1); }
+    try { reportFailure("test runner had an async error"); } finally { stop(1); }
   });
 }
 
@@ -101,7 +101,7 @@ export default function (pi) {
     const unexpected = list.find(value => !fixtureEvents.has(value));
     const safeError = ["bad-session", "unexpected-turn", "process-blocked", "network-blocked", "listen-blocked", "fetch-blocked",
       "remove-blocked"].find(value => value === unexpected);
-    need(unexpected === undefined, safeError ? `隔离或生命周期断言：${safeError}` : "出现未约定的生命周期事件");
+    need(unexpected === undefined, safeError ? `isolation or lifecycle assertion: ${safeError}` : "unexpected lifecycle event");
     return list;
   }
   const raw = () => [readFileSync(auth, "utf8"), existsSync(labels) ? readFileSync(labels, "utf8") : undefined];
@@ -112,52 +112,52 @@ function checkDisk(ws, active, standby, aliases) {
   const [data, labels] = ws.raw();
   const auth = JSON.parse(data);
   const expected = new Map([[provider, active], ...(standby ? [[parked(standby.accountId), standby]] : [])]);
-  need(JSON.stringify(auth.openai) === JSON.stringify(unrelated), "无关 provider 被改动");
-  need(Object.keys(auth).length === expected.size + 1, "账号槽位数量不符");
+  need(JSON.stringify(auth.openai) === JSON.stringify(unrelated), "unrelated provider was modified");
+  need(Object.keys(auth).length === expected.size + 1, "account slot count mismatch");
   for (const [slot, fixture] of expected) {
     const value = auth[slot];
     need(value?.type === "oauth" && value.access === fixture.access && value.refresh === fixture.refresh &&
       value.accountId === fixture.accountId && (fixture === a ? value.expires === fixture.expires :
-        Number.isFinite(value.expires) && value.expires > Date.now() + 300_000), "账号槽位或凭据版本不符");
+        Number.isFinite(value.expires) && value.expires > Date.now() + 300_000), "account slot or credential revision mismatch");
   }
   const map = labels === undefined ? {} : JSON.parse(labels);
   need(Object.keys(map).length === aliases.length && aliases.every(([fixture, alias]) => map[hash(fixture.accountId)] === alias),
-    "别名映射不符或含额外数据");
+    "alias map mismatch or extra data");
 }
 
 async function run() {
   const cli = process.argv[2];
   need((process.argv.length === 3 || (process.argv.length === 4 && captureMode)) && isAbsolute(cli ?? "") &&
-    basename(cli) === "cli.js", "传入 Pi 1.12.0 的绝对 CLI 路径");
+    basename(cli) === "cli.js", "pass the absolute CLI path for Pi 1.12.0");
   const dist = basename(dirname(cli)) === "bundle" ? dirname(dirname(cli)) : dirname(cli);
-  need(basename(dist) === "dist", "要求已安装的 Pi dist 目录");
-  need(process.platform === "win32" && Number(release().split(".")[2]) >= 18309, "需要 Windows ConPTY（18309+）");
+  need(basename(dist) === "dist", "an installed Pi dist directory is required");
+  need(process.platform === "win32" && Number(release().split(".")[2]) >= 18309, "Windows ConPTY (18309+) is required");
   const pkg = JSON.parse(readFileSync(join(dist, "..", "package.json"), "utf8"));
   need(pkg.name === "@earendil-works/pi-coding-agent" && pkg.version === "1.12.0" && statSync(cli).isFile() &&
-    existsSync(join(dirname(cli), "index.js")), "要求同一安装包中的 Pi 1.12.0 CLI 和 SDK");
+    existsSync(join(dirname(cli), "index.js")), "Pi 1.12.0 CLI and SDK from the same package are required");
   const tools = join(testDir, ".tools", "node_modules");
   const require = createRequire(join(testDir, ".tools", "package.json"));
   for (const name of ["node-pty", "@xterm/headless", ...(captureMode ? ["@napi-rs/canvas"] : [])]) {
     const local = join(tools, name);
     need(existsSync(join(local, "package.json")) && realpathSync(require.resolve(name)).toLowerCase()
-      .startsWith(realpathSync(local).toLowerCase() + "\\"), "仅使用 test/.tools/node_modules 中的离线依赖");
+      .startsWith(realpathSync(local).toLowerCase() + "\\"), "use only offline dependencies in test/.tools/node_modules");
   }
   const systemRoot = process.env.SystemRoot;
-  need(isAbsolute(systemRoot ?? ""), "缺少 Windows SystemRoot");
+  need(isAbsolute(systemRoot ?? ""), "Windows SystemRoot is missing");
   const ws = setup(cli, systemRoot);
-  step = "隔离预检";
+  step = "isolation preflight";
   const probe = spawnSync(process.execPath, [...ws.preload, "--eval", "void 0"], {
     cwd: ws.project, env: { ...ws.env, PI_TUI_FIXTURE_PROBE: "1" }, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 8_000,
   });
   const checkNumber = /\bTUI isolation check ([1-7]) failed\b/.exec(probe.stderr ?? "")?.[1];
   need(probe.status === 0 && !probe.error && ws.count("preflight") === 1,
-    checkNumber ? `隔离校验 ${checkNumber} 失败，未启动 Pi` : "隔离未证实，未启动 Pi");
-  need(!existsSync(join(ws.agent, "auth.json")), "预检不应创建授权文件");
+    checkNumber ? `isolation check ${checkNumber} failed; Pi was not started` : "isolation not proven; Pi was not started");
+  need(!existsSync(join(ws.agent, "auth.json")), "preflight must not create an authorization file");
 
   const pty = require("node-pty");
   const { Terminal } = require("@xterm/headless");
   const term = new Terminal({ allowProposedApi: true, ...wide, scrollback: 0 });
-  step = "真实 Pi 启动及 GPT: main";
+  step = "real Pi startup and GPT: main";
   // node-pty's ConPTY I/O worker only handles local named pipes. Give even that worker
   // our whitelist, not the caller's environment or injected Node flags.
   const threads = require("node:worker_threads");
@@ -210,30 +210,30 @@ async function run() {
   }
   async function keys(...parts) {
     for (const key of parts) {
-      need(!exit, "按键前 Pi 已退出");
+      need(!exit, "Pi exited before keys were sent");
       proc.write(key);
       await delay(key === esc ? 130 : 75);
     }
   }
   const submit = value => keys(value, enter);
   const footer = name => shows(new RegExp(`(?:^|\\s)GPT: ${name}(?:\\s|$)`));
-  const row = (kind, name) => `${kind} · ${name} · 未过期`;
-  const mainRow = name => row("当前", name), standbyRow = name => row("备用", name);
+  const row = (kind, name) => `${kind} · ${name} · Valid`;
+  const mainRow = name => row("Current", name), standbyRow = name => row("Backup", name);
   const rootPage = (active, backup) => shows(rootPrefix) && select(mainRow(active), ...(backup ? [standbyRow(backup)] : []), add);
-  const rootReady = (active, backup) => until(() => rootPage(active, backup), "没有渲染约定的根标题或账号行");
+  const rootReady = (active, backup) => until(() => rootPage(active, backup), "root title or account rows were not rendered");
   const open = async (active, backup, command = "/gpt") => { await submit(command); await rootReady(active, backup); };
   const menuReady = async backup => until(() => !shows(rootPrefix) && (backup ? select(use, rename, login, remove) :
-    select(rename, login) && !shows(remove) && !shows(use)), "没有渲染账号二级菜单或选项顺序不符");
+    select(rename, login) && !shows(remove) && !shows(use)), "account submenu was not rendered or options are out of order");
   const account = async backup => { await keys(...(backup ? [down] : []), enter); await menuReady(backup); };
   const pick = async (text, index) => {
     await keys(...Array(index).fill(down));
-    await until(() => selected(text), "键盘没有选中目标行");
+    await until(() => selected(text), "keyboard did not select the target row");
     await keys(enter);
   };
   const confirmReady = (title, action) => until(() => shows(title) && selected(back) && confirmationLine() === action,
-    "确认页目标不符，或没有默认返回与第二项确认");
-  const switchReady = (from, to) => confirmReady(`切换账号 · ${from} → ${to}`, confirmSwitch);
-  const removeReady = name => confirmReady(`移除「${name}」？`, confirmRemoval);
+    "confirmation target mismatch, or Back is not default with confirm second");
+  const switchReady = (from, to) => confirmReady(`Switch account · ${from} → ${to}`, confirmSwitch);
+  const removeReady = name => confirmReady(`Remove "${name}"?`, confirmRemoval);
   function confirmationLine() {
     const lines = rows();
     const i = lines.findLastIndex(line => option(line, back));
@@ -241,111 +241,111 @@ async function run() {
     return i >= 0 && [confirmSwitch, confirmRemoval].includes(item) ? item : undefined;
   }
   const confirm = async () => { const item = confirmationLine(); await pick(item, 1); };
-  const aliasReady = title => until(() => shows(inputHint) && shows(title) && !shows(rootPrefix), "未进入相应的 Pi 原生别名输入");
-  const authReady = count => until(() => shows(authTitle) && shows(authHint) && shows("Esc 取消") && ws.count("safe-dialog") === count &&
-    ws.count("callback-blocked") === count, "未直接进入无浏览器的原生 LoginDialogComponent");
+  const aliasReady = title => until(() => shows(inputHint) && shows(title) && !shows(rootPrefix), "did not enter the matching Pi alias input");
+  const authReady = count => until(() => shows(authTitle) && shows(authHint) && shows("(input hidden).") && shows("Esc cancel") && ws.count("safe-dialog") === count &&
+    ws.count("callback-blocked") === count, "did not enter the native browserless LoginDialogComponent directly");
   async function authSubmit(code) {
     await keys(code);
-    need(shows(authTitle) && !shows(code) && !shows(/https?:\/\//i), "授权界面暴露了链接或输入");
+    need(shows(authTitle) && !shows(code) && !shows(/https?:\/\//i), "authorization screen exposed a link or input");
     await keys(enter);
   }
   const closed = name => until(() => footer(name) && !shows(rootTitle) && !shows(selectorHint) && !shows(inputHint) && !shows(authTitle),
-    "菜单没有关闭或 footer 不符");
-  const unchanged = before => need(ws.raw().every((value, i) => value === before[i]), "取消操作改动了磁盘");
+    "menu did not close or footer mismatch");
+  const unchanged = before => need(ws.raw().every((value, i) => value === before[i]), "cancellation changed disk state");
 
-  step = "空白目录首次打开及离线拒绝";
-  await until(() => ws.count("isolated") === 1 && ws.count("startup") === 1 && footer("未登录"), "未启动单一 /gpt 及空白 footer");
+  step = "first open in an empty directory and offline refusal";
+  await until(() => ws.count("isolated") === 1 && ws.count("startup") === 1 && footer("signed out"), "single /gpt did not start or blank footer mismatch");
   const blank = ws.raw();
-  need(Object.keys(JSON.parse(blank[0])).length === 0 && blank[1] === undefined, "Pi 未初始化空白授权存储");
+  need(Object.keys(JSON.parse(blank[0])).length === 0 && blank[1] === undefined, "Pi did not initialize an empty authorization store");
   await submit("/gpt");
-  await until(() => shows("当前未登录") && selected(add), "未显示首次添加入口");
+  await until(() => shows("Not signed in") && selected(add), "first-add entry was not shown");
   await keys(enter);
-  await aliasReady("添加当前账号");
+  await aliasReady("Add current account");
   await submit("offline");
-  await until(() => shows("离线模式下无法登录"), "离线登录未被拒绝");
+  await until(() => shows("Cannot sign in while offline"), "offline sign-in was not refused");
   unchanged(blank);
-  need(ws.count("safe-dialog") === 0 && ws.count("callback-blocked") === 0, "离线尝试启动授权");
+  need(ws.count("safe-dialog") === 0 && ws.count("callback-blocked") === 0, "offline attempt started authorization");
   writeFileSync(join(ws.agent, "auth.json"), JSON.stringify({ [provider]: a, openai: unrelated }));
-  await until(() => footer("main"), "未观察到外部首次登录");
+  await until(() => footer("main"), "external first login was not observed");
   checkDisk(ws, a, undefined, []);
   const initial = ws.raw();
-  step = "忽略参数，根菜单 Esc";
+  step = "ignored arguments, root menu Esc";
   await open("main", undefined, "/gpt add ignored");
-  need(selected(mainRow("main")) && shows(ignoredNotice) && !shows(standbyRow("ignored")), "根菜单默认项或参数忽略提示不符");
+  need(selected(mainRow("main")) && shows(ignoredNotice) && !shows(standbyRow("ignored")), "root default row or ignored-arguments notice mismatch");
   await keys(esc);
   await closed("main");
   unchanged(initial);
 
-  step = "离线额度只读";
+  step = "offline quota is read-only";
   await open("main");
   await pick("Personal quota", 2);
-  await until(() => shows("No queries in offline mode"), "未显示离线额度提示");
+  await until(() => shows("No queries in offline mode"), "offline quota notice was not shown");
   await keys(enter, esc);
   await rootReady("main");
   await keys(esc);
   await closed("main");
-  need(ws.count("usage") === 0, "离线查询了额度");
-  step = "当前账号菜单与取消添加别名";
+  need(ws.count("usage") === 0, "quota was queried while offline");
+  step = "current account menu and cancelled add alias";
   await open("main");
   await account(false);
   await keys(esc);
   await rootReady("main");
   await pick(add, 1);
-  await aliasReady("添加备用账号");
+  await aliasReady("Add backup account");
   await keys("discarded", esc);
   await rootReady("main");
   await keys(esc);
   await closed("main");
   unchanged(initial);
 
-  step = "添加授权 Esc，再添加备用账号";
+  step = "Esc during add authorization, then add backup account";
   await submit("/tui-fixture-unlock");
-  await until(() => ws.count("unlock") === 1, "测试扩展未启用合成授权");
+  await until(() => ws.count("unlock") === 1, "test extension did not enable synthetic authorization");
   await open("main");
   await pick(add, 1);
-  await aliasReady("添加备用账号");
+  await aliasReady("Add backup account");
   await submit("discarded");
   await authReady(1);
   await keys(esc);
-  await aliasReady("添加备用账号"); // OAuth Esc goes to its immediate parent, the add alias input.
+  await aliasReady("Add backup account"); // OAuth Esc goes to its immediate parent, the add alias input.
   unchanged(initial);
   await keys(esc);
   await rootReady("main");
   await pick(add, 1);
-  await aliasReady("添加备用账号");
+  await aliasReady("Add backup account");
   await submit("work");
   await authReady(2);
   await authSubmit("tui-add-fixture");
-  await until(() => shows("已添加备用账号"), "添加未提交");
+  await until(() => shows("Added backup account"), "add was not committed");
   await closed("main");
   checkDisk(ws, a, b, [[a, "main"], [b, "work"]]);
 
-  step = "切换确认：默认返回、Esc 和确认";
+  step = "switch confirmation: default Back, Esc and confirm";
   const shots = new Map();
   const both = ws.raw();
   await open("main", "work", "/gpt work");
-  need(selected(mainRow("main")) && shows(ignoredNotice), "参数绕过了菜单或未提示忽略");
+  need(selected(mainRow("main")) && shows(ignoredNotice), "arguments bypassed the menu or the ignore notice was missing");
   unchanged(both);
   await keys(esc);
   await closed("main");
   await open("main", "work");
   if (captureMode) {
-    step = "根菜单截图裁剪";
-    shots.set("menu.png", capture(term, rootTitle, [rootTitle, /^→ 当前 · main · 未过期$/u,
-      /^备用 · work · 未过期$/u, /^＋ Add account$/u, /^Personal quota$/u, /^↑↓\s+navigate\s+[^\s]+\s+select\s+[^\s]+\s+cancel$/i], systemRoot));
-    step = "切换确认：默认返回、Esc 和确认";
+    step = "root menu screenshot crop";
+    shots.set("menu.png", capture(term, rootTitle, [rootTitle, /^→ Current · main · Valid$/u,
+      /^Backup · work · Valid$/u, /^\+ Add account$/u, /^Personal quota$/u, /^↑↓\s+navigate\s+[^\s]+\s+select\s+[^\s]+\s+cancel$/i], systemRoot));
+    step = "switch confirmation: default Back, Esc and confirm";
   }
   await account(true);
   await pick(use, 0);
   await switchReady("main", "work");
   if (captureMode) {
-    step = "切换确认截图裁剪";
+    step = "switch confirmation screenshot crop";
     // Accept only the short synthetic alias and known menu vocabulary, never arbitrary titles or descriptions.
-    const title = /^切换账号 · main → work$/u;
-    const explanation = /^同一 Pi 目录的所有窗口：后续 Codex 请求可能携带已有对话。已发请求不重放。$/u;
+    const title = /^Switch account · main → work$/u;
+    const explanation = /^(?:All windows in the same Pi directory: later Codex requests may carry existing|conversation\. Sent requests are not replayed\.)$/u;
     shots.set("switch.png", capture(term, title, [title, explanation, /^→ Back$/u,
       /^Confirm switch$/u, /^↑↓\s+navigate\s+[^\s]+\s+select\s+[^\s]+\s+cancel$/i], systemRoot));
-    step = "切换确认：默认返回、Esc 和确认";
+    step = "switch confirmation: default Back, Esc and confirm";
   }
   await keys(enter);
   await menuReady(true);
@@ -361,44 +361,44 @@ async function run() {
   await closed("work");
   checkDisk(ws, b, a, [[a, "main"], [b, "work"]]);
 
-  step = "重命名：输入 Esc 后重命名当前与备用";
+  step = "rename: Esc in input, then rename current and backup";
   let before = ws.raw();
   await open("work", "main");
   await account(false);
   await pick(rename, 0);
-  await aliasReady("重命名「work」");
+  await aliasReady('Rename "work"');
   await keys("discarded", esc);
   await menuReady(false);
   unchanged(before);
   await pick(rename, 0);
-  await aliasReady("重命名「work」");
+  await aliasReady('Rename "work"');
   await submit("office");
   await closed("office");
   checkDisk(ws, b, a, [[a, "main"], [b, "office"]]);
   await open("office", "main");
   await account(true);
   await pick(rename, 1);
-  await aliasReady("重命名「main」");
+  await aliasReady('Rename "main"');
   await submit("home");
-  await until(() => shows("已重命名为「home」"), "备用别名未提交");
+  await until(() => shows('Renamed to "home"'), "backup alias was not committed");
   await closed("office");
   checkDisk(ws, b, a, [[a, "home"], [b, "office"]]);
 
-  step = "短屏英文翻页，退出不修改账号";
+  step = "short-screen pagination, exit without changing accounts";
   before = ws.raw();
   term.resize(80, 17);
   proc.resize(80, 17);
   await submit("/gpt");
-  await until(() => select(mainRow("office"), add, "Next page"), "缺少下一页入口");
+  await until(() => select(mainRow("office"), add, "Next page"), "Next page entry missing");
   await pick("Next page", 2);
-  await until(() => select(standbyRow("home"), add, "Previous page"), "缺少上一页入口");
+  await until(() => select(standbyRow("home"), add, "Previous page"), "Previous page entry missing");
   await pick("Previous page", 2);
-  await until(() => select(mainRow("office"), add, "Next page"), "未回到第一页");
+  await until(() => select(mainRow("office"), add, "Next page"), "did not return to the first page");
   await keys(esc);
   await closed("office");
   unchanged(before);
 
-  step = "窄屏切换，确认页逐级 Esc";
+  step = "narrow-screen switch, stepwise Esc from confirmation";
   term.resize(32, 20);
   proc.resize(32, 20);
   await open("office", "home");
@@ -419,7 +419,7 @@ async function run() {
   await closed("home");
   checkDisk(ws, a, b, [[a, "home"], [b, "office"]]);
 
-  step = "重新授权备用：Esc 后只更新备用凭据";
+  step = "reauthorize backup: Esc then update only backup credentials";
   before = ws.raw();
   await open("home", "office");
   await account(true);
@@ -428,7 +428,7 @@ async function run() {
   await keys(esc);
   await menuReady(true);
   unchanged(before);
-  need(ws.count("exchange-1") === 1 && ws.count("exchange-2") === 0, "取消授权不应产生交换");
+  need(ws.count("exchange-1") === 1 && ws.count("exchange-2") === 0, "cancelled authorization must not exchange");
   if (!selected(use)) {
     // A parent may restore its cursor after Esc, or let Pi reset it to the first row.
     await keys(up, up, up);
@@ -436,13 +436,13 @@ async function run() {
   await pick(login, 2);
   await authReady(4);
   await authSubmit("tui-renew-fixture");
-  await until(() => shows("已更新「office」"), "重新授权未提交");
+  await until(() => shows('Updated authorization for "office"'), "reauthorization was not committed");
   await closed("home");
   checkDisk(ws, a, renewed, [[a, "home"], [b, "office"]]);
   await submit("/tui-fixture-lock");
-  await until(() => ws.count("lock") === 1, "未恢复离线模式");
+  await until(() => ws.count("lock") === 1, "offline mode was not restored");
 
-  step = "移除备用：默认返回、Esc 和确认";
+  step = "remove backup: default Back, Esc and confirm";
   before = ws.raw();
   await open("home", "office");
   await account(true);
@@ -461,51 +461,51 @@ async function run() {
   await pick(remove, 3);
   await removeReady("office");
   await confirm();
-  await until(() => shows("已移除备用账号"), "移除未提交");
+  await until(() => shows("Removed backup account"), "removal was not committed");
   await closed("home");
   checkDisk(ws, a, undefined, [[a, "home"]]);
 
-  step = "reload 后唯一 /gpt，持久状态与退出";
+  step = "single /gpt after reload, persisted state and exit";
   before = ws.raw();
   await submit("/reload");
-  await until(() => ws.count("shutdown-reload") === 1 && ws.count("reload") === 1 && footer("home"), "reload 生命周期、命令或 footer 不符");
-  step = "额度 Widget、缓存浏览、手动刷新和冷却";
+  await until(() => ws.count("shutdown-reload") === 1 && ws.count("reload") === 1 && footer("home"), "reload lifecycle, command or footer mismatch");
+  step = "quota widget, cached browsing, manual refresh and cooldown";
   const summary = /^GPT 5h left 8%\s+·\s+week left 68%$/u;
-  await until(() => ws.count("usage") === 1 && shows(summary), "未显示自动获取的当前额度");
+  await until(() => ws.count("usage") === 1 && shows(summary), "automatically fetched current quota was not shown");
   if (captureMode) shots.set("quota.png", capture(term, summary, [summary], systemRoot));
   await submit("/tui-fixture-advance");
-  await until(() => ws.count("advanced") === 1, "模拟刷新间隔未推进");
+  await until(() => ws.count("advanced") === 1, "simulated refresh interval did not advance");
   await open("home", undefined, "/gpt remove ignored");
   await pick("Personal quota", 2);
-  await until(() => shows("week quota · 68% left") && shows("Enter Refresh"), "未显示额度详情或刷新提示");
-  need(ws.count("usage") === 1, "浏览缓存意外发出请求");
+  await until(() => shows("week quota · 68% left") && shows("Enter Refresh"), "quota details or refresh hint were not shown");
+  need(ws.count("usage") === 1, "browsing the cache issued an unexpected request");
   await keys(enter);
-  await until(() => ws.count("usage") === 2 && shows("Last request · manual"), "没有手动刷新");
+  await until(() => ws.count("usage") === 2 && shows("Last request · manual"), "manual refresh did not run");
   await keys(enter);
-  await until(() => shows("cooling down"), "未提示冷却");
+  await until(() => shows("cooling down"), "cooldown notice was not shown");
   await keys(esc);
   await rootReady("home");
   await keys(esc);
   await closed("home");
   term.resize(32, 20);
   proc.resize(32, 20);
-  await until(() => shows(/^GPT 5h 8%\s+week 68%$/u), "窄屏额度信息不完整");
-  need(ws.count("usage") === 2, "冷却期重复请求");
+  await until(() => shows(/^GPT 5h 8%\s+week 68%$/u), "narrow-screen quota information is incomplete");
+  need(ws.count("usage") === 2, "duplicate request during cooldown");
   unchanged(before);
   await keys("\x04");
-  await until(() => exit !== undefined, "Pi 未正常退出", true);
-  need(exit.exitCode === 0 && ws.count("shutdown-quit") === 1, "退出状态或生命周期不符");
+  await until(() => exit !== undefined, "Pi did not exit cleanly", true);
+  need(exit.exitCode === 0 && ws.count("shutdown-quit") === 1, "exit status or lifecycle mismatch");
   unchanged(before);
   need(ws.count("safe-dialog") === 4 && ws.count("callback-blocked") === 4 && ws.count("exchange-1") === 1 &&
-    ws.count("exchange-2") === 1, "合成授权调用次数不符");
+    ws.count("exchange-2") === 1, "synthetic authorization call count mismatch");
 
   if (captureMode) {
-    step = "写入已验证的裁剪图";
-    const dir = join(repo, "docs", "images");
+    step = "write validated crops";
+    const dir = join(repo, "asserts");
     mkdirSync(dir, { recursive: true });
     for (const [name, png] of shots) writeFileSync(join(dir, name), png);
   }
-  writeFileSync(1, `Pi 1.12.0 ConPTY 验收通过；无真实网络、监听或浏览器${captureMode ? "，已输出菜单和额度裁剪图" : ""}。\n`);
+  writeFileSync(1, `Pi 1.12.0 ConPTY acceptance passed; no real network, listener or browser${captureMode ? ", wrote menu and quota crops" : ""}.\n`);
 }
 
 let code = 0;

@@ -163,7 +163,7 @@ if (env.PI_TUI_FIXTURE_PROBE === "1") {
   proto.showAuth = function () {
     // No authorization address, hyperlink, instructions about an actual browser or clipboard action.
     log("safe-dialog");
-    this.showDetails(["离线测试 · 合成登录"]);
+    this.showDetails(["Offline test · synthetic sign-in"]);
   };
   log("isolated");
 }

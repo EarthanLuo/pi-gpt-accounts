@@ -16,7 +16,7 @@ function describe(value: unknown, name: string, now: number): Profile {
 	if (!object(value) || value.type !== "oauth" || typeof value.refresh !== "string" || !value.refresh.trim() ||
 		typeof value.access !== "string" || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value.access) ||
 		typeof value.expires !== "number" || !Number.isSafeInteger(value.expires)) {
-		throw new AccountError("只支持完整的 Codex OAuth 登录，未替换已有凭据。");
+		throw new AccountError("Only a complete Codex OAuth login is supported. Existing credentials were not replaced.");
 	}
 	try {
 		const claims = JSON.parse(atob(value.access.split(".")[1]));
@@ -32,7 +32,7 @@ function describe(value: unknown, name: string, now: number): Profile {
 			};
 		}
 	} catch { /* Do not forward JSON errors or token fragments. */ }
-	throw new AccountError("无法确认 Codex 用户和工作区，未更改登录。");
+	throw new AccountError("Cannot verify the Codex user and workspace. The login was not changed.");
 }
 
 function catalog(auth: Json, labels: Json, now: number): Accounts {
@@ -42,7 +42,7 @@ function catalog(auth: Json, labels: Json, now: number): Accounts {
 		if (!key.startsWith(PARKED)) continue;
 		const backup = describe(value, "", now);
 		if (key !== PARKED + backup.id || backup.id === active?.id) {
-			throw new AccountError("备用授权重复或位置不匹配。已停止操作，请先核对 Pi 登录，勿覆盖或注销。");
+			throw new AccountError("A backup authorization is duplicated or in the wrong slot. Stopped. Check the Pi login first; do not overwrite or sign out.");
 		}
 		profiles.push(backup);
 	}
@@ -51,13 +51,13 @@ function catalog(auth: Json, labels: Json, now: number): Accounts {
 	const used = new Set<string>();
 	for (const [id, name] of Object.entries(labels)) {
 		if (!/^[a-f0-9]{24}$/.test(id)) continue;
-		if (typeof name !== "string") throw new AccountError("账号别名配置无效，请检查 gpt-accounts.json。");
+		if (typeof name !== "string") throw new AccountError("Invalid account alias configuration. Check gpt-accounts.json.");
 		unique([], name);
 		names.set(id, name);
 	}
 	for (const p of profiles) {
 		const name = names.get(p.id)?.toLowerCase();
-		if (name && used.has(name)) throw new AccountError("账号别名重复，请检查 gpt-accounts.json。");
+		if (name && used.has(name)) throw new AccountError("Duplicate account alias. Check gpt-accounts.json.");
 		if (name) used.add(name);
 	}
 	let index = 1;
@@ -72,7 +72,7 @@ function catalog(auth: Json, labels: Json, now: number): Accounts {
 
 function incoming(login: OAuthCredential, name: string) {
 	const profile = describe(login, name, Date.now());
-	if (profile.status === "expired") throw new AccountError("新授权已过期，未替换原授权。请重新登录。");
+	if (profile.status === "expired") throw new AccountError("The new authorization is expired. The original was not replaced. Sign in again.");
 	return profile;
 }
 
@@ -82,7 +82,7 @@ export function accountStore(dir: string, signal?: AbortSignal, authorize: () =>
 		return files.update(action.kind, async (auth, labels, labelsCurrent) => {
 			authorize();
 			if (action.kind === "add" || action.kind === "login") {
-				if (!login || incoming(login, action.profile.name).revision !== action.profile.revision) throw new AccountError("新授权已变化，请重新登录。");
+				if (!login || incoming(login, action.profile.name).revision !== action.profile.revision) throw new AccountError("The new authorization changed. Sign in again.");
 			}
 			const state = catalog(auth, labels, Date.now());
 			const next = plan(state, action, menu);
@@ -109,13 +109,13 @@ export function accountStore(dir: string, signal?: AbortSignal, authorize: () =>
 			if (!result.activated) return { result: { ...result, changed: false } };
 			let selected = auth[key] as OAuthCredential;
 			if (next.refresh) {
-				if (!refresh || !online()) throw new AccountError("目标账号需要联网续期，请退出离线模式后重试。");
+				if (!refresh || !online()) throw new AccountError("The target account needs an online renewal. Exit offline mode and try again.");
 				try {
 					// Like Pi, finish an in-flight rotation even on shutdown. The old token may be spent.
 					selected = await refresh(selected, AbortSignal.timeout(15_000));
 					if (!sameAccount(target, incoming(selected, target.name))) throw new Error();
 				} catch {
-					throw new AccountError("续期失败，未切换。远端状态无法确认，请在 /gpt 选择该账号重新授权。");
+					throw new AccountError("Renewal failed; not switched. The remote state cannot be confirmed. Select this account in /gpt to reauthorize.");
 				}
 				try {
 					signal?.throwIfAborted();

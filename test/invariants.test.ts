@@ -39,7 +39,7 @@ test("first login uses Pi's empty store; expired and invalid credentials are not
 	assert.equal(store.list().active?.name, "first");
 	assert.ok(json(path).openai.key === auth.openai.key);
 	const after = packed(dir);
-	await assert.rejects(store.add("late", fake("B"), menu), /变化/);
+	await assert.rejects(store.add("late", fake("B"), menu), /changed/);
 	assert.ok(after === packed(dir));
 });
 
@@ -107,13 +107,13 @@ test("a confirmation does not delete or overwrite a newer login or follow a diff
 	const { dir, store, state, b, path } = await pair();
 	await store.login(b, fake("workspace-B", 2), state);
 	const renewed = packed(dir);
-	await assert.rejects(store.login(b, fake("workspace-B", 3), state), /变化/);
-	await assert.rejects(store.remove(b, state), /变化/);
+	await assert.rejects(store.login(b, fake("workspace-B", 3), state), /changed/);
+	await assert.rejects(store.remove(b, state), /changed/);
 	assert.ok(renewed === packed(dir));
 	writeFileSync(path, JSON.stringify({ ...json(path), [PROVIDER]: fake("workspace-A", 1, undefined, "other-member") }));
 	const external = packed(dir);
-	await assert.rejects(store.use(b, undefined, state), /变化/);
-	await assert.rejects(store.rename(state.active!, "wrong", state), /变化/);
+	await assert.rejects(store.use(b, undefined, state), /changed/);
+	await assert.rejects(store.rename(state.active!, "wrong", state), /changed/);
 	assert.ok(external === packed(dir));
 });
 
@@ -127,7 +127,7 @@ test("a stolen lease cannot commit or release its successor before the first hea
 		renameSync(lock, join(dir, "former-lock"));
 		mkdirSync(lock);
 		return fake("workspace-B", 2);
-	}), /未能保存/);
+	}), /could not be saved/);
 	assert.ok(existsSync(lock) && before === packed(dir));
 });
 
@@ -141,7 +141,7 @@ test("an almost full compact store refuses rotation before spending a refresh to
 	await assert.rejects(store.use(store.list().profiles[1], async () => {
 		calls++;
 		return fake("workspace-B", 2);
-	}), /续期空间/);
+	}), /no room for renewal/);
 	assert.ok(calls === 0 && text(path) === full);
 });
 
@@ -150,7 +150,7 @@ test("a stale lock is not deleted by the extension during acquisition", async ()
 	const before = packed(dir);
 	mkdirSync(`${path}.lock`);
 	utimesSync(`${path}.lock`, new Date(0), new Date(0));
-	await assert.rejects(store.use(b), /锁定/);
+	await assert.rejects(store.use(b), /Cannot lock/);
 	assert.ok(existsSync(`${path}.lock`) && packed(dir) === before);
 });
 
@@ -175,7 +175,7 @@ test("authorization expiring in the lock queue never replaces a valid login", as
 	const pending = store.login(b, fake("workspace-B", 2, Date.now() + 50), state);
 	await new Promise(resolve => setTimeout(resolve, 80));
 	await release();
-	await assert.rejects(pending, /已过期/);
+	await assert.rejects(pending, /expired/);
 	assert.ok(before === packed(dir));
 });
 
@@ -184,7 +184,7 @@ test("a fresh menu never grants unannounced network refresh after expiry", async
 	writeFileSync(path, JSON.stringify({ ...json(path), [parked(b.id)]: fake("workspace-B", 2, Date.now() + 200_000) }));
 	const before = packed(dir);
 	let calls = 0;
-	await assert.rejects(store.use(b, async () => { calls++; return fake("workspace-B", 3); }, state), /重新打开/);
+	await assert.rejects(store.use(b, async () => { calls++; return fake("workspace-B", 3); }, state), /Reopen \/gpt/);
 	assert.ok(before === packed(dir) && calls === 0);
 });
 
@@ -199,7 +199,7 @@ test("going offline while waiting for a switch lock prevents renewal at use", as
 		const pending = store.use(store.list().profiles[1], async () => { calls++; return fake("workspace-B", 2); });
 		process.env.PI_OFFLINE = " yes ";
 		await release();
-		await assert.rejects(pending, /离线/);
+		await assert.rejects(pending, /offline/i);
 		assert.equal(calls, 0);
 		assert.ok(packed(dir) === before);
 	} finally {
@@ -241,7 +241,7 @@ test("two independent processes confirming different targets from the same menu 
 		process.send("ready");
 		process.once("message", async index => {
 			try { await store.use(menu.profiles[index], undefined, menu); process.exitCode = 0; }
-			catch (e) { process.exitCode = e instanceof AccountError && e.message.includes("变化") ? 2 : 3; }
+			catch (e) { process.exitCode = e instanceof AccountError && e.message.includes("changed") ? 2 : 3; }
 			finally { process.disconnect(); }
 		});`;
 	const windows = [1, 2].map(index => {

@@ -165,8 +165,8 @@ test("stream errors, invalid JSON/UTF-8 and empty responses remain distinct and 
 test("decodes valid split UTF-8 and aborts a blocked reader without leaking listeners or raw reason", async t => {
 	let response: Response;
 	const h = host(t, () => response);
-	const bytes = new TextEncoder().encode('{"ignored":"可","rate_limit":{"primary_window":{"limit_window_seconds":600,"used_percent":25}}}');
-	const split = bytes.indexOf(0xe5) + 1;
+	const bytes = new TextEncoder().encode('{"ignored":"€","rate_limit":{"primary_window":{"limit_window_seconds":600,"used_percent":25}}}');
+	const split = bytes.indexOf(0xe2) + 1;
 	response = new Response(new ReadableStream({ start(stream) {
 		stream.enqueue(bytes.slice(0, split));
 		stream.enqueue(bytes.slice(split));

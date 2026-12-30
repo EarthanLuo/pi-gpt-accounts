@@ -150,7 +150,7 @@ async function run(...choices) {
 	assert.equal(steps.length, 0, "Menu exited early");
 	assert.equal(errors.length, 0, "Unexpected menu or runtime error");
 }
-const select = name => run(`备用 · ${name}`, "Switch to this account", "Confirm switch");
+const select = name => run(`Backup · ${name}`, "Switch to this account", "Confirm switch");
 async function send(runtime) {
 	const response = await runtime.completeSimple(model, { messages: [{ role: "user", content: "synthetic prompt", timestamp: Date.now() }] },
 		{ transport: "sse", maxRetries: 0, sessionId: "fixture" });
@@ -179,7 +179,7 @@ try {
 	steps = [null];
 	await session.prompt("/gpt add ignored");
 	assert.equal(steps.length, 0);
-	assert.ok(screens[0].includes("已忽略参数"));
+	assert.ok(screens[0].includes("Arguments ignored"));
 	assert.ok(before === read() && exchanges === 0);
 	await run("Add account", "work");
 	assert.equal(exchanges, 1);
@@ -187,24 +187,24 @@ try {
 	const both = snapshot();
 	cancelLogin = true;
 	await run("Add account", "cancelled", null, null);
-	await run("备用 · work", "Reauthorize", null, null);
+	await run("Backup · work", "Reauthorize", null, null);
 	assert.equal(exchanges, 1);
 	cancelLogin = false;
 	loginFailure = true;
-	await run("备用 · work", "Reauthorize");
-	assert.match(messages.at(-1), /登录失败/);
+	await run("Backup · work", "Reauthorize");
+	assert.match(messages.at(-1), /sign-in failed/i);
 	loginFailure = false;
-	await run("备用 · work", "Remove backup account", null, "Rename", null, "Switch to this account", "Back", null, null);
+	await run("Backup · work", "Remove backup account", null, "Rename", null, "Switch to this account", "Back", null, null);
 	const release = await lockfile.lock(path);
 	cancelSave = true;
 	try { await select("work"); } finally { cancelSave = false; await release(); }
-	assert.match(messages.at(-1), /已取消等待/);
+	assert.match(messages.at(-1), /Stopped waiting/);
 	assert.ok(snapshot() === both);
 	assert.equal(events.length, 0);
 	b = fake("workspace-B", 2);
-	await run("备用 · work", "Reauthorize");
+	await run("Backup · work", "Reauthorize");
 	assert.ok(JSON.parse(read())[`pi-gpt-accounts:${store.list().profiles[1].id}`].access === b.access);
-	await run("备用 · work", "Rename", "team");
+	await run("Backup · work", "Rename", "team");
 	assert.equal(events.length, 0);
 
 	// Keep one request in flight across the switch. The two later resolutions must use B.
@@ -280,7 +280,7 @@ try {
 	// A late answer from the old UI cannot commit or start another exchange.
 	holdLogin = { entered: Promise.withResolvers(), input: Promise.withResolvers() };
 	const priorExchanges = exchanges;
-	const interrupted = run("备用 · team", "Reauthorize");
+	const interrupted = run("Backup · team", "Reauthorize");
 	await holdLogin.entered.promise;
 	const beforeReload = usage.length;
 	await session.reload();
@@ -301,12 +301,12 @@ try {
 	rejectUsage = false;
 	const priorUsage = usage.length;
 	b = fake("workspace-B", 4);
-	await run("当前 · team", "Reauthorize");
+	await run("Current · team", "Reauthorize");
 	await until(() => personal().includes("week left 70%"), "usage resumed after same-account login");
 	assert.equal(usage.length, priorUsage + 1);
 	assert.equal(events.length, 5);
 	if (forecastPath) assert.equal(forecasts, 2);
-	await run("备用 · main", "Remove backup account", "Confirm removal");
+	await run("Backup · main", "Remove backup account", "Confirm removal");
 	assert.equal(store.list().profiles.length, 1);
 	assert.equal(events.length, 5);
 	if (!forecastPath) {
@@ -314,7 +314,7 @@ try {
 		const labels = join(dir, "gpt-accounts.json");
 		const aliases = readFileSync(labels);
 		writeFileSync(labels, "{");
-		await until(() => status === "GPT: 状态未知", "unreadable catalog");
+		await until(() => status === "GPT: status unknown", "unreadable catalog");
 		assert.doesNotMatch(personal(), /%/);
 		writeFileSync(labels, aliases);
 		await until(() => personal().includes("week left 70%"), "restored quota after catalog recovery");
@@ -322,7 +322,7 @@ try {
 		// External native logout/login and same-workspace member changes must invalidate exactly once.
 		const saved = read();
 		writeFileSync(path, JSON.stringify({ openai: auth.openai }));
-		await until(() => status === "GPT: 未登录" && !modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native logout");
+		await until(() => status === "GPT: signed out" && !modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native logout");
 		assert.doesNotMatch(personal(), /%/);
 		writeFileSync(path, saved);
 		await until(() => status === "GPT: team" && modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native login");
@@ -362,7 +362,7 @@ try {
 			await resumed.bindExtensions({ ...bindings, mode: mode === "rpc" ? "rpc" : "tui" });
 			assert.equal(!!resumed.extensionRunner.getCommand("gpt"), mode !== "child");
 			if (mode === "readonly" || mode === "rpc") await resumed.prompt("/gpt");
-			if (mode === "readonly") assert.match(messages.at(-1), /授权存储/);
+			if (mode === "readonly") assert.match(messages.at(-1), /authorization store/);
 			if (mode === "resume") assert.equal(status, "GPT: team");
 			else { await sleep(20); assert.equal(usage.length, priorUsage); }
 			assert.equal(prompts, priorPrompts);
@@ -385,7 +385,7 @@ try {
 		for (const [i, name] of ["left", "right"].entries()) {
 			const { session: window } = await sdk.createAgentSession({ cwd: dir, agentDir: dir, modelRuntime: i ? other : modelRuntime,
 				model, noTools: true, sessionManager: sdk.SessionManager.inMemory(dir), resourceLoader: await isolatedLoader() });
-			const choices = [`备用 · ${name}`, "Switch to this account", "Confirm switch"];
+			const choices = [`Backup · ${name}`, "Switch to this account", "Confirm switch"];
 			await window.bindExtensions({ ...bindings, uiContext: { ...ui,
 				setStatus(key, value) { if (key === "pi-gpt-accounts") footers[i] = value; },
 				notify(message) { results.push(message); },
@@ -403,8 +403,8 @@ try {
 		const simultaneous = Promise.all(windows.map(window => window.prompt("/gpt")));
 		await until(() => confirmations === 2, "competing Pi windows");
 		await simultaneous;
-		assert.equal(results.filter(msg => msg.includes("已切换")).length, 1);
-		assert.equal(results.filter(msg => msg.includes("变化")).length, 1);
+		assert.equal(results.filter(msg => msg.includes("Switched to")).length, 1);
+		assert.equal(results.filter(msg => msg.includes("changed")).length, 1);
 		const winner = store.list().active.name;
 		assert.ok(["left", "right"].includes(winner) && store.list().profiles.length === 3);
 		await until(() => footers.length === 2 && footers.every(value => value === `GPT: ${winner}`), "both footers converge");

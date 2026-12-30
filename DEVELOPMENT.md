@@ -70,12 +70,12 @@ node --experimental-strip-types test/pi-smoke.mjs "$PI_DIST/index.js" ../pi-gpt-
 
 ### Real terminal
 
-Windows ConPTY (build 18309+), Node 22.24.0. Install the test-only helpers separately; the extension never loads them. The capture requires Windows monospace and Simplified Chinese system fonts.
+Windows ConPTY (build 18309+), Node 22.24.0. Install the test-only helpers separately; the extension never loads them. The capture requires Windows monospace system fonts.
 
 ```sh
 npm install --prefix test/.tools --no-save --package-lock=false --ignore-scripts node-pty@1.1.0 @xterm/headless@6.0.0 @napi-rs/canvas@1.2.1
 node --experimental-strip-types test/pi-tui.mjs "$PI_DIST/bundle/cli.js"
-# Recreate the cropped PNGs only after a successful run
+# Recreate the cropped PNGs in asserts/ only after a successful run
 node --experimental-strip-types test/pi-tui.mjs "$PI_DIST/bundle/cli.js" --capture
 ```
 

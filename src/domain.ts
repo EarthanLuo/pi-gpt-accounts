@@ -18,9 +18,9 @@ export type Action =
 
 export function unique(profiles: readonly Profile[], name: string) {
 	if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]{0,23}$/u.test(name) || /^(add|login|rename|remove)$/i.test(name)) {
-		throw new AccountError("别名限 1–24 个字母、汉字、数字、- 或 _，不能以符号开头或使用旧命令名。");
+		throw new AccountError("Aliases must be 1–24 letters, numbers, - or _, cannot start with a symbol, and cannot use a reserved command name.");
 	}
-	if (profiles.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new AccountError("别名已存在，请换一个。");
+	if (profiles.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new AccountError("That alias already exists. Choose another.");
 }
 
 export function sameAccount(a?: Profile, b?: Profile) {
@@ -28,7 +28,7 @@ export function sameAccount(a?: Profile, b?: Profile) {
 }
 
 export function stale(): never {
-	throw new AccountError("账号或授权已变化，请重新打开 /gpt 核对。");
+	throw new AccountError("The account or authorization changed. Reopen /gpt to check.");
 }
 
 // Re-run the user's intent against a fresh snapshot. No credentials, clocks, callbacks or writes.
@@ -41,7 +41,7 @@ export function plan(state: Accounts, action: Action, menu: Accounts = state) {
 		if (!sameAccount(active, menu.active)) stale();
 		const { profile } = action;
 		unique(profiles, profile.name);
-		if (profiles.some(p => p.id === profile.id)) throw new AccountError("该工作区已保存。请选择已有账号重新授权，或登录另一工作区。");
+		if (profiles.some(p => p.id === profile.id)) throw new AccountError("This workspace is already saved. Choose an existing account to reauthorize, or sign in to another workspace.");
 		return { active: active ?? profile, profiles: [...profiles, profile], refresh: false };
 	}
 	const target = profiles.find(p => p.id === action.target.id);
@@ -51,7 +51,7 @@ export function plan(state: Accounts, action: Action, menu: Accounts = state) {
 		if (current) return { active, profiles, refresh: false };
 		if (!sameAccount(active, menu.active) || active?.name !== menu.active?.name) stale();
 		if (target.status !== "fresh" && action.target.status === "fresh") {
-			throw new AccountError("目标账号现在需要联网续期。请重新打开 /gpt 确认，尚未切换。");
+			throw new AccountError("The target account now needs an online renewal. Reopen /gpt to confirm; nothing was switched.");
 		}
 		return { active: target, profiles, refresh: target.status !== "fresh" };
 	}
@@ -63,9 +63,9 @@ export function plan(state: Accounts, action: Action, menu: Accounts = state) {
 	}
 	if (target.revision !== action.target.revision) stale();
 	if (action.kind === "remove") {
-		if (current) throw new AccountError("不能移除当前账号，请先切换。");
+		if (current) throw new AccountError("Cannot remove the current account. Switch first.");
 		return { active, profiles: profiles.filter(p => p !== target), refresh: false };
 	}
-	if (!sameAccount(target, action.profile)) throw new AccountError("登录的不是原用户和工作区，未替换原授权。");
+	if (!sameAccount(target, action.profile)) throw new AccountError("The sign-in is not the original user and workspace. The original authorization was not replaced.");
 	return { active: current ? action.profile : active, profiles: profiles.map(p => p === target ? action.profile : p), refresh: false };
 }

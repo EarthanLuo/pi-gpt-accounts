@@ -7,9 +7,9 @@ import { online } from "./access.ts";
 // Let Pi manage the browser, callback, input and cancellation, but never render its
 // URL, editable code or submitted-text preview (also keeps them out of TUI dumps).
 export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: string, lifetime: AbortSignal) {
-	if (!online()) throw new AccountError("离线模式下无法登录。");
+	if (!online()) throw new AccountError("Cannot sign in while offline.");
 	if (process.env.PI_OAUTH_CALLBACK_HOST && !["127.0.0.1", "::1", "localhost"].includes(process.env.PI_OAUTH_CALLBACK_HOST)) {
-		throw new AccountError("登录仅支持本机回调地址，请检查 PI_OAUTH_CALLBACK_HOST。");
+		throw new AccountError("Sign-in only supports a localhost callback address. Check PI_OAUTH_CALLBACK_HOST.");
 	}
 	lifetime.throwIfAborted();
 	const result = await ctx.ui.custom<OAuthCredential | "failed" | undefined>((tui, theme, keys, done) => {
@@ -17,12 +17,12 @@ export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: stri
 		const copy = keys.getKeys("app.message.copy").join(" / ");
 		const cancelKey = keys.getKeys("tui.select.cancel")[0]?.replace(/^escape$/, "Esc") ?? "Esc";
 		const submitKey = keys.getKeys("tui.select.confirm")[0]?.replace(/^enter$/, "Enter") ?? "Enter";
-		const title = theme.fg("accent", theme.bold(`登录 ChatGPT · ${name}`));
-		let hint = "正在准备浏览器登录…";
+		const title = theme.fg("accent", theme.bold(`Sign in to ChatGPT · ${name}`));
+		let hint = "Preparing browser sign-in…";
 		let settled = false;
 		class PrivateDialog extends LoginDialogComponent {
 			render(width: number) {
-				return new Text(`${title}\n${hint}\n${cancelKey} 取消`, 1, 0).render(width);
+				return new Text(`${title}\n${hint}\n${cancelKey} cancel`, 1, 0).render(width);
 			}
 			dispose() { stop.abort(); }
 		}
@@ -48,8 +48,8 @@ export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: stri
 					signal.throwIfAborted();
 					if (prompt.type === "select" && prompt.options.some(option => option.id === "browser")) return "browser";
 					if (prompt.type !== "manual_code") throw new Error();
-					hint = "在浏览器确认目标账号和工作区。" + (copy ? `用 ${copy} 复制登录链接。` : "") +
-						`\n仅限可信终端和扩展。也可粘贴回调网址并按 ${submitKey}（输入隐藏）。`;
+					hint = "Confirm the target account and workspace in the browser. " + (copy ? `Use ${copy} to copy the sign-in link.` : "") +
+						`\nUse only a trusted terminal and extensions. You can also paste the callback URL and press ${submitKey} (input hidden).`;
 					const waiting = prompt.signal ? AbortSignal.any([signal, prompt.signal]) : signal;
 					waiting.throwIfAborted();
 					const aborted = Promise.withResolvers<string>();
@@ -58,7 +58,7 @@ export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: stri
 					try { return await Promise.race([dialog.showManualInput(""), aborted.promise]); }
 					finally {
 						waiting.removeEventListener("abort", end);
-						hint = "正在确认授权…";
+						hint = "Confirming authorization…";
 						if (!signal.aborted) tui.requestRender();
 					}
 				},
@@ -70,7 +70,7 @@ export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: stri
 			});
 		}).then(value => finish(signal.aborted ? undefined : value), () => finish("failed"));
 		return dialog;
-	}, { blocked: { kind: "auth", message: "登录 ChatGPT" } });
-	if (result === "failed") throw new AccountError("ChatGPT 登录失败或超时，未替换本地授权。请检查网络后重试。");
+	}, { blocked: { kind: "auth", message: "Sign in to ChatGPT" } });
+	if (result === "failed") throw new AccountError("ChatGPT sign-in failed or timed out. The local authorization was not replaced. Check your network and try again.");
 	return result;
 }
