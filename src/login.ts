@@ -2,13 +2,12 @@ import type { OAuthAuth, OAuthCredential } from "@earendil-works/pi-ai";
 import { type ExtensionContext, LoginDialogComponent } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { AccountError, PROVIDER } from "./accounts.ts";
-
-export const offline = () => /^(1|true|on|yes)$/i.test(process.env.PI_OFFLINE ?? "");
+import { online } from "./access.ts";
 
 // Let Pi manage the browser, callback, input and cancellation, but never render its
 // URL, editable code or submitted-text preview (also keeps them out of TUI dumps).
 export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: string, lifetime: AbortSignal) {
-	if (offline()) throw new AccountError("离线模式下无法登录。");
+	if (!online()) throw new AccountError("离线模式下无法登录。");
 	if (process.env.PI_OAUTH_CALLBACK_HOST && !["127.0.0.1", "::1", "localhost"].includes(process.env.PI_OAUTH_CALLBACK_HOST)) {
 		throw new AccountError("登录仅支持本机回调地址，请检查 PI_OAUTH_CALLBACK_HOST。");
 	}
@@ -42,6 +41,7 @@ export async function signIn(ctx: ExtensionContext, oauth: OAuthAuth, name: stri
 		signal.addEventListener("abort", cancel, { once: true });
 		void Promise.resolve().then(() => {
 			signal.throwIfAborted();
+			if (!online()) throw new Error();
 			return oauth.login({
 				signal,
 				async prompt(prompt) {

@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import type { OAuthAuth, OAuthCredential } from "@earendil-works/pi-ai";
 import { AccountError, type Accounts, type Action, plan, type Profile, sameAccount, unique } from "./domain.ts";
 import { accountFiles, type Json, object } from "./files.ts";
+import { CODEX as PROVIDER, online } from "./access.ts";
 
 export { AccountError, type Accounts, type Profile, unique } from "./domain.ts";
-export const PROVIDER = "openai-codex";
+export { PROVIDER };
 const PARKED = "pi-gpt-accounts:";
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const slot = (p: Profile, active?: Profile) => p === active ? PROVIDER : PARKED + p.id;
@@ -108,7 +109,7 @@ export function accountStore(dir: string, signal?: AbortSignal, authorize: () =>
 			if (!result.activated) return { result: { ...result, changed: false } };
 			let selected = auth[key] as OAuthCredential;
 			if (next.refresh) {
-				if (!refresh) throw new AccountError("目标账号需要联网续期，请退出离线模式后重试。");
+				if (!refresh || !online()) throw new AccountError("目标账号需要联网续期，请退出离线模式后重试。");
 				try {
 					// Like Pi, finish an in-flight rotation even on shutdown. The old token may be spent.
 					selected = await refresh(selected, AbortSignal.timeout(15_000));
@@ -129,12 +130,18 @@ export function accountStore(dir: string, signal?: AbortSignal, authorize: () =>
 			return { auth: updated, rotated: next.refresh, result };
 		}, signal);
 	}
+	// Only the live observer compares the active token with a registry result.
+	// Neither parked tokens nor the menu/planner profiles need equality tags.
+	function inspect() {
+		const { auth, labels } = files.read();
+		const state = catalog(auth.data, labels.data, Date.now());
+		const active = auth.data[PROVIDER] as OAuthCredential | undefined;
+		return { state, accessTag: active && digest(active.access) };
+	}
 	return {
 		paths: files.paths,
-		list(): Accounts {
-			const { auth, labels } = files.read();
-			return catalog(auth.data, labels.data, Date.now());
-		},
+		inspect,
+		list: () => inspect().state,
 		async add(name: string, login: OAuthCredential, menu?: Accounts) {
 			return apply({ kind: "add", profile: incoming(login, name) }, menu, login);
 		},

@@ -1,9 +1,9 @@
 {
   "name": "pi-gpt-accounts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Switch the shared ChatGPT OAuth account for openai-codex in Pi.",
+  "description": "Manage Pi's shared ChatGPT logins and monitor the current Codex account's plan quota.",
   "keywords": ["pi-package", "pi-extension", "openai-codex"],
   "engines": { "node": ">=22.19" },
   "pi": { "extensions": ["./index.ts"] },

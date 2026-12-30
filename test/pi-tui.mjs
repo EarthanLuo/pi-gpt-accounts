@@ -31,7 +31,7 @@ const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 24);
 const a = fake("workspace-A"), b = fake("workspace-B"), renewed = fake("workspace-B", 2);
 const unrelated = { type: "api_key", key: "unrelated-fixture" };
 const fixtureEvents = new Set(["preflight", "isolated", "startup", "unlock", "safe-dialog", "callback-blocked", "exchange-1",
-  "exchange-2", "lock", "shutdown-reload", "reload", "shutdown-quit"]);
+  "exchange-2", "lock", "shutdown-reload", "reload", "usage", "advanced", "shutdown-quit"]);
 let step = "参数或本地依赖";
 let close = () => {};
 let failure = ""; // Only fixed labels belong in public diagnostics.
@@ -80,10 +80,17 @@ export default function (pi) {
   pi.on("session_start", (event, ctx) => {
     const single = pi.getCommands().filter(x => x.name === "gpt").length === 1;
     mark(ctx.hasUI && process.env.PI_OFFLINE === "1" && single ? event.reason : "bad-session");
+    if (event.reason === "reload") delete process.env.PI_OFFLINE;
   });
   pi.on("session_shutdown", (event) => mark("shutdown-" + event.reason));
   pi.on("input", () => { mark("unexpected-turn"); return { action: "handled" }; });
   pi.registerCommand("tui-fixture-unlock", { handler: async () => { delete process.env.PI_OFFLINE; mark("unlock"); } });
+  pi.registerCommand("tui-fixture-advance", { handler: async () => {
+    const now = Date.now, monotonic = performance.now.bind(performance);
+    Date.now = () => now() + 20000;
+    performance.now = () => monotonic() + 20000;
+    mark("advanced");
+  } });
   pi.registerCommand("tui-fixture-lock", { handler: async () => { process.env.PI_OFFLINE = "1"; mark("lock"); } });
 }
 `);
@@ -269,6 +276,15 @@ async function run() {
   await closed("main");
   unchanged(initial);
 
+  step = "离线额度只读";
+  await open("main");
+  await pick("Personal quota", 2);
+  await until(() => shows("No queries in offline mode"), "未显示离线额度提示");
+  await keys(enter, esc);
+  await rootReady("main");
+  await keys(esc);
+  await closed("main");
+  need(ws.count("usage") === 0, "离线查询了额度");
   step = "当前账号菜单与取消添加别名";
   await open("main");
   await account(false);
@@ -316,7 +332,7 @@ async function run() {
   if (captureMode) {
     step = "根菜单截图裁剪";
     shots.set("menu.png", capture(term, rootTitle, [rootTitle, /^→ 当前 · main · 未过期$/u,
-      /^备用 · work · 未过期$/u, /^＋ Add account$/u, /^↑↓\s+navigate\s+[^\s]+\s+select\s+[^\s]+\s+cancel$/i], systemRoot));
+      /^备用 · work · 未过期$/u, /^＋ Add account$/u, /^Personal quota$/u, /^↑↓\s+navigate\s+[^\s]+\s+select\s+[^\s]+\s+cancel$/i], systemRoot));
     step = "切换确认：默认返回、Esc 和确认";
   }
   await account(true);
@@ -453,9 +469,28 @@ async function run() {
   before = ws.raw();
   await submit("/reload");
   await until(() => ws.count("shutdown-reload") === 1 && ws.count("reload") === 1 && footer("home"), "reload 生命周期、命令或 footer 不符");
+  step = "额度 Widget、缓存浏览、手动刷新和冷却";
+  const summary = /^GPT 5h left 8%\s+·\s+week left 68%$/u;
+  await until(() => ws.count("usage") === 1 && shows(summary), "未显示自动获取的当前额度");
+  if (captureMode) shots.set("quota.png", capture(term, summary, [summary], systemRoot));
+  await submit("/tui-fixture-advance");
+  await until(() => ws.count("advanced") === 1, "模拟刷新间隔未推进");
   await open("home", undefined, "/gpt remove ignored");
+  await pick("Personal quota", 2);
+  await until(() => shows("week quota · 68% left") && shows("Enter Refresh"), "未显示额度详情或刷新提示");
+  need(ws.count("usage") === 1, "浏览缓存意外发出请求");
+  await keys(enter);
+  await until(() => ws.count("usage") === 2 && shows("Last request · manual"), "没有手动刷新");
+  await keys(enter);
+  await until(() => shows("cooling down"), "未提示冷却");
+  await keys(esc);
+  await rootReady("home");
   await keys(esc);
   await closed("home");
+  term.resize(32, 20);
+  proc.resize(32, 20);
+  await until(() => shows(/^GPT 5h 8%\s+week 68%$/u), "窄屏额度信息不完整");
+  need(ws.count("usage") === 2, "冷却期重复请求");
   unchanged(before);
   await keys("\x04");
   await until(() => exit !== undefined, "Pi 未正常退出", true);
@@ -465,12 +500,12 @@ async function run() {
     ws.count("exchange-2") === 1, "合成授权调用次数不符");
 
   if (captureMode) {
-    step = "写入两张已验证的裁剪图";
+    step = "写入已验证的裁剪图";
     const dir = join(repo, "docs", "images");
     mkdirSync(dir, { recursive: true });
     for (const [name, png] of shots) writeFileSync(join(dir, name), png);
   }
-  writeFileSync(1, `Pi 1.12.0 ConPTY 验收通过；无真实网络、监听或浏览器${captureMode ? "，已输出两张菜单裁剪图" : ""}。\n`);
+  writeFileSync(1, `Pi 1.12.0 ConPTY 验收通过；无真实网络、监听或浏览器${captureMode ? "，已输出菜单和额度裁剪图" : ""}。\n`);
 }
 
 let code = 0;

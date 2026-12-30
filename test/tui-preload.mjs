@@ -103,6 +103,17 @@ if (globalThis.WebSocket) globalThis.WebSocket = class { constructor() { blocked
 const codes = new Map([["tui-add-fixture", 1], ["tui-renew-fixture", 2]]);
 globalThis.fetch = async () => blocked("fetch-blocked");
 const mockFetch = async (input, init) => {
+  if (!selfTest && input === "https://chatgpt.com/backend-api/wham/usage" && !env.PI_OFFLINE) {
+    const current = fake("workspace-A");
+    const headers = new Headers(init.headers);
+    if (headers.get("authorization") !== `Bearer ${current.access}` || headers.get("chatgpt-account-id") !== current.accountId ||
+        init.redirect !== "error" || init.credentials !== "omit" || init.signal?.aborted) return blocked("fetch-blocked");
+    log("usage");
+    return Response.json({ rate_limit: {
+      primary_window: { limit_window_seconds: 18000, used_percent: 92 },
+      secondary_window: { limit_window_seconds: 604800, used_percent: 32 },
+    } });
+  }
   const body = init?.body;
   const rev = body instanceof URLSearchParams && codes.get(body.get("code"));
   if (selfTest || input !== "https://auth.openai.com/oauth/token" || init?.method !== "POST" || !rev ||

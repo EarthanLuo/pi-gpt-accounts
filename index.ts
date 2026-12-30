@@ -1,12 +1,13 @@
 import { resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
+import { CODEX_BASE as OFFICIAL, interactive as main } from "./src/access.ts";
 import { AccountError, accountStore, PROVIDER } from "./src/accounts.ts";
+import { type Accounts, sameAccount } from "./src/domain.ts";
 import { menu } from "./src/menu.ts";
+import { personalQuota } from "./src/quota/ui.ts";
 import { observe } from "./src/sync.ts";
 
 const KEY = "pi-gpt-accounts";
-const OFFICIAL = "https://chatgpt.com/backend-api";
-const main = (ctx: ExtensionContext) => process.env.PI_SUBAGENT_CHILD !== "1" && ctx.mode === "tui" && ctx.hasUI;
 
 function codex(ctx: ExtensionContext, dir: string) {
 	if (!main(ctx)) throw new AccountError("请在 Pi 主交互终端使用 /gpt。");
@@ -57,13 +58,41 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 			if (!result || result.aborted || result.errors.size) ctx.ui.notify("模型列表未同步。请用 /reload 核对。", "warning");
 		});
 	}
-	const monitor = observe(accountStore(dir), () => codex(ctx, dir), value => ctx.ui.setStatus(KEY, value), invalidate);
+	// Keep the last valid observation across transient read failures for the public
+	// event. The private balance must disappear even when identity is just unknown.
+	let previous: Accounts | undefined;
+	let known = false;
+	const quota = personalQuota(ctx, (tag): boolean => {
+		if (signal.aborted) return false;
+		if (tag !== undefined) return watcher.sync()?.accessTag === tag;
+		codex(ctx, dir);
+		return known;
+	});
+	const watcher = observe(accountStore(dir), () => codex(ctx, dir), state => {
+		const changed = state && previous && !sameAccount(previous.active, state.active);
+		const reset = changed || known !== !!state;
+		const renamed = previous?.active?.name !== state?.active?.name;
+		const renewed = previous?.active?.revision !== state?.active?.revision;
+		const initial = !previous;
+		known = !!state;
+		if (state) previous = state;
+		if (reset) quota.accountChanged();
+		else if (renewed && known) quota.credentialsChanged();
+		if (initial || reset || renamed) {
+			ctx.ui.setStatus(KEY, !state ? "GPT: 状态未知" : state.active ? `GPT: ${state.active.name}` : "GPT: 未登录");
+		}
+		if (changed) invalidate(!!state.active);
+	});
+	quota.start();
 
 	async function run(args: string, command: ExtensionContext) {
 		try {
-			const message = await menu(command, dir, () => check(command), signal, args);
+			const message = await menu(command, dir, () => check(command), signal, args, async () => {
+				watcher.sync(); // Do not open a cached balance for a just-replaced login.
+				await quota.open();
+			});
 			if (!message || signal.aborted) return;
-			const state = monitor.sync();
+			const state = watcher.sync();
 			if (!state) throw new AccountError("操作已提交，但无法核对最新状态。请用 /gpt 检查。");
 			if (!signal.aborted) command.ui.notify(message, "info");
 		} catch (error) {
@@ -76,9 +105,12 @@ function start(pi: ExtensionAPI, ctx: ExtensionContext) {
 			running = run(args, command);
 			try { await running; } finally { running = undefined; }
 		},
+		settled: quota.settled,
 		async stop() {
 			controller.abort();
-			monitor.stop();
+			watcher.stop();
+			quota.stop();
+			ctx.ui.setStatus(KEY, undefined);
 			await running; // Let an already-issued OAuth rotation persist to its original slot.
 		},
 	};
@@ -96,9 +128,12 @@ export default function gptAccounts(pi: ExtensionAPI) {
 		await stop();
 		if (main(ctx)) session = start(pi, ctx);
 	});
+	pi.on("agent_settled", (_, ctx) => {
+		if (main(ctx) && ctx.model?.provider === PROVIDER) session?.settled();
+	});
 	pi.on("session_shutdown", stop);
 	pi.registerCommand("gpt", {
-		description: "管理同一 Pi 目录的 ChatGPT 账号（仅交互菜单）",
+		description: "管理同一 Pi 目录的 ChatGPT 账号，查看或刷新当前账号额度",
 		async handler(args, ctx) {
 			if (session && main(ctx)) await session.open(args, ctx);
 		},

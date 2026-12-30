@@ -47,8 +47,9 @@ export function capture(term, title, allowed, systemRoot) {
   const text = rows.map(row => row?.translateToString(true).trim() ?? "");
   const anchor = text.findLastIndex(line => title.test(line));
   if (anchor < 0) throw new Error("No screenshot title");
-  const start = text.findLastIndex((line, i) => i < anchor && border.test(line));
-  const end = text.findIndex((line, i) => i > anchor && border.test(line));
+  const widget = /^GPT 5h left 8%\s+·\s+week left 68%$/u.test(text[anchor]);
+  const start = widget ? anchor : text.findLastIndex((line, i) => i < anchor && border.test(line));
+  const end = widget ? anchor : text.findIndex((line, i) => i > anchor && border.test(line));
   if (start < 0 || end < 0 || end - start > 20) throw new Error("No bounded selector crop");
   if (!text.slice(start + 1, end).every(line => !line || allowed.some(pattern => pattern.test(line)))) {
     throw new Error("Screenshot crop does not match the UI allowlist");

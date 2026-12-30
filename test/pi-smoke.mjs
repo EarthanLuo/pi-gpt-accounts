@@ -12,7 +12,7 @@ import { fake, fixture } from "./fixtures.ts";
 
 assert.ok(process.argv[2], "Pass Pi 1.12.0 dist/index.js [path to pi-gpt-quota]");
 const sdkPath = resolve(process.argv[2]);
-const quotaPath = process.argv[3] && resolve(process.argv[3]);
+const forecastPath = process.argv[3] && resolve(process.argv[3]);
 const root = resolve(import.meta.dirname, "..");
 const { dir, auth, path } = fixture();
 for (const key of Object.keys(process.env)) {
@@ -22,7 +22,7 @@ for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG
 	process.env[key] = dir;
 }
 process.chdir(dir);
-const packages = quotaPath ? [quotaPath, root] : [root];
+const packages = forecastPath ? [forecastPath, root] : [root];
 writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages, defaultProvider: PROVIDER, transport: "sse" }));
 const read = () => readFileSync(path, "utf8");
 const snapshot = () => [read(), readFileSync(join(dir, "gpt-accounts.json"), "utf8")].join("\n");
@@ -31,7 +31,7 @@ const a = auth[PROVIDER];
 let b = fake("workspace-B");
 const sent = [], usage = [], events = [], messages = [], screens = [], errors = [];
 let forecasts = 0, exchanges = 0, refreshes = 0, unexpected = 0;
-let holdRequest, holdQuota, rotate, loginFailure = false;
+let holdRequest, holdQuota, rotate, loginFailure = false, rejectUsage = false;
 const blocked = () => { unexpected++; throw new Error("Unexpected I/O"); };
 Socket.prototype.connect = blocked;
 Server.prototype.listen = function (port) {
@@ -53,20 +53,24 @@ globalThis.fetch = async (url, init) => {
 		if (loginFailure) return new Response("sensitive-diagnostic", { status: 400 });
 		return Response.json({ access_token: b.access, refresh_token: b.refresh, expires_in: 3600 });
 	}
-	if (String(url) === "https://codex-reset.com/api/forecast" && quotaPath) {
-		forecasts++;
-		return Response.json({ probabilities: { rounded_24h: 20 } });
-	}
 	const headers = new Headers(init.headers);
 	const id = headers.get("chatgpt-account-id");
-	const credential = [a, b, rotate?.after].find(c => c?.accountId === id && headers.get("authorization") === `Bearer ${c.access}`);
-	if (!credential) blocked();
-	if (String(url) === "https://chatgpt.com/backend-api/wham/usage" && quotaPath) {
+	if (String(url) === "https://codex-reset.com/api/forecast" && forecastPath) {
+		if (id || headers.has("authorization") || headers.has("cookie") || init.credentials !== "omit") blocked();
+		forecasts++;
+		return Response.json({ probabilities: { rounded_24h: 42 } });
+	}
+	if (String(url) === "https://chatgpt.com/backend-api/wham/usage") {
+		const current = JSON.parse(read())[PROVIDER];
+		if (!current || current.accountId !== id || headers.get("authorization") !== `Bearer ${current.access}` ||
+			init.credentials !== "omit" || init.redirect !== "error") blocked();
 		usage.push(id);
-		if (holdQuota && usage.length === 1) await holdQuota.promise;
+		if (rejectUsage) return new Response("sensitive-diagnostic", { status: 401 });
+		if (holdQuota && usage.length === 1) { holdQuota.signal = init.signal; await holdQuota.promise; }
 		return Response.json({ rate_limit: { primary_window: { limit_window_seconds: 604800, used_percent: id === b.accountId ? 30 : 80 } } });
 	}
-	if (String(url) !== "https://chatgpt.com/backend-api/codex/responses") blocked();
+	const credential = [a, b, rotate?.after].find(c => c?.accountId === id && headers.get("authorization") === `Bearer ${c.access}`);
+	if (!credential || String(url) !== "https://chatgpt.com/backend-api/codex/responses") blocked();
 	sent.push(id);
 	if (holdRequest && sent.length === 1) await holdRequest.promise;
 	return new Response('data: {"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[]}}\n\n',
@@ -93,10 +97,17 @@ const { session } = await sdk.createAgentSession({
 });
 const other = await sdk.ModelRuntime.create({ allowModelNetwork: false });
 const theme = { fg: (_color, text) => text, bold: text => text };
-let status, widget, steps = [], cancelLogin = false, cancelSave = false, holdLogin;
+const widgets = new Map();
+const personal = () => widgets.get("pi-gpt-accounts:quota")?.render(120)[0] ?? "";
+const community = () => widgets.get("pi-gpt-quota")?.render(120)[0] ?? "";
+let status, steps = [], cancelLogin = false, cancelSave = false, holdLogin, quotaScreen;
 let prompts = 0;
 const ui = {
-	setWidget(_key, make) { widget = make?.({ requestRender() {} }, theme); },
+	setWidget(key, make, options) {
+		if (!make) { widgets.delete(key); return; }
+		assert.equal(options.placement, "belowEditor");
+		widgets.set(key, make({ requestRender() {} }, theme));
+	},
 	setStatus(key, value) { if (key === "pi-gpt-accounts") status = value; },
 	notify(text) { messages.push(text); },
 	async select(title, items) {
@@ -109,7 +120,15 @@ const ui = {
 		return match;
 	},
 	async input() { return steps.shift() ?? undefined; },
-	async custom(factory) {
+	async custom(factory, options) {
+		if (options?.blocked?.message === "Personal quota") {
+			return new Promise(done => {
+				const keys = { getKeys: id => [id.split(".").at(-1)], matches: (data, id) => id === `tui.select.${data}` };
+				quotaScreen = factory({ requestRender() {}, terminal: { rows: 40 } }, theme, keys, () => {
+					quotaScreen.dispose(); quotaScreen = undefined; done();
+				});
+			});
+		}
 		return new Promise(done => {
 			const dialog = factory({ requestRender() {} }, theme, { getKeys: () => [], matches: key => key === "\x1b" }, done);
 			if (!(dialog instanceof sdk.LoginDialogComponent)) {
@@ -150,7 +169,12 @@ try {
 	assert.ok(session.extensionRunner.getCommand("gpt"));
 	assert.ok(!session.getAllTools().some(t => /gpt|account/.test(t.name)));
 	assert.equal(status, "GPT: main");
-	if (quotaPath) await until(() => usage.length === 1, "initial quota");
+	await until(() => usage.length === 1, "initial quota");
+	assert.equal(widgets.size, packages.length);
+	assert.equal(!!session.extensionRunner.getCommand("quota"), !!forecastPath);
+	assert.equal(forecasts, forecastPath ? 1 : 0);
+	if (forecastPath) await until(() => community().includes("42%"), "independent forecast during held usage");
+	assert.match(personal(), /Loading/);
 	const before = read();
 	steps = [null];
 	await session.prompt("/gpt add ignored");
@@ -192,16 +216,24 @@ try {
 	await Promise.all([send(modelRuntime), send(other)]);
 	holdRequest.resolve();
 	await pending;
-	if (quotaPath) await until(() => widget.render(120)[0].includes("周剩余 70%"), "new quota");
+	assert.equal(holdQuota.signal.aborted, true);
+	await until(() => personal().includes("week left 70%"), "new quota");
 	holdQuota.resolve();
 	await sleep(40);
-	if (quotaPath) assert.match(widget.render(120)[0], /周剩余 70%/);
+	assert.match(personal(), /week left 70%/);
+	assert.doesNotMatch(personal(), /forecast|42%/i);
 	await select("main");
 	await send(other);
 	assert.ok(sent.join() === [a.accountId, b.accountId, b.accountId, a.accountId].join());
 	assert.equal(session.model.id, model.id);
-	if (quotaPath) await until(() => widget.render(120)[0].includes("周剩余 20%"), "restored quota");
+	await until(() => personal().includes("week left 20%"), "restored quota");
 	assert.equal(events.length, 2);
+	const opened = run("Personal quota", null);
+	await until(() => !!quotaScreen, "quota details");
+	const details = () => quotaScreen.render(80).join("\n");
+	assert.match(details(), /week quota · 20% left/);
+	assert.doesNotMatch(details(), /forecast|42%/i);
+	assert.equal(usage.length, 3);
 
 	// Another process uses the shared file. Request resolution does not wait for the footer poll.
 	execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
@@ -212,11 +244,16 @@ try {
 	assert.ok(sent.at(-1) === b.accountId);
 	await until(() => status === "GPT: team", "external switch");
 	assert.equal(events.length, 3);
-	if (quotaPath) {
-		await until(() => usage.length === 4, "external quota");
-		assert.ok(usage.join() === [a.accountId, b.accountId, a.accountId, b.accountId].join());
-		assert.equal(forecasts, 1);
-	}
+	assert.doesNotMatch(personal() + details(), /20%/);
+	await until(() => details().includes("70% left"), "external quota in live details");
+	assert.ok(usage.join() === [a.accountId, b.accountId, a.accountId, b.accountId].join());
+	assert.equal(forecasts, forecastPath ? 1 : 0);
+	if (forecastPath) assert.match(community(), /42%/);
+	quotaScreen.handleInput("confirm");
+	assert.match(details(), /cooling down/);
+	quotaScreen.handleInput("cancel");
+	await opened;
+	assert.equal(usage.length, 4);
 	// Pi's own request refresh holds the same file lock. A switch parks the new token.
 	rotate = { before: b, after: fake("workspace-B", 3), release: Promise.withResolvers() };
 	writeFileSync(path, JSON.stringify({ ...JSON.parse(read()), [PROVIDER]: { ...b, expires: 0 } }));
@@ -245,6 +282,7 @@ try {
 	const priorExchanges = exchanges;
 	const interrupted = run("备用 · team", "Reauthorize");
 	await holdLogin.entered.promise;
+	const beforeReload = usage.length;
 	await session.reload();
 	holdLogin.input.resolve("fixture-code");
 	await interrupted;
@@ -253,15 +291,39 @@ try {
 	assert.equal(session.extensionRunner.getRegisteredCommands().filter(c => c.name === "gpt").length, 1);
 	assert.equal(status, "GPT: main");
 	assert.ok(snapshot() === stable && events.length === 4);
+	await until(() => personal().includes("week left 20%"), "quota after reload");
+	assert.equal(usage.length, beforeReload + 1);
+	assert.equal(widgets.size, packages.length);
+	assert.equal(forecasts, forecastPath ? 2 : 0);
+	rejectUsage = true;
 	await select("team");
+	await until(() => personal().includes("Login required"), "usage login pause");
+	rejectUsage = false;
+	const priorUsage = usage.length;
+	b = fake("workspace-B", 4);
+	await run("当前 · team", "Reauthorize");
+	await until(() => personal().includes("week left 70%"), "usage resumed after same-account login");
+	assert.equal(usage.length, priorUsage + 1);
+	assert.equal(events.length, 5);
+	if (forecastPath) assert.equal(forecasts, 2);
 	await run("备用 · main", "Remove backup account", "Confirm removal");
 	assert.equal(store.list().profiles.length, 1);
 	assert.equal(events.length, 5);
-	if (!quotaPath) {
+	if (!forecastPath) {
+		// An unreadable local catalog must hide the balance without inventing a logout.
+		const labels = join(dir, "gpt-accounts.json");
+		const aliases = readFileSync(labels);
+		writeFileSync(labels, "{");
+		await until(() => status === "GPT: 状态未知", "unreadable catalog");
+		assert.doesNotMatch(personal(), /%/);
+		writeFileSync(labels, aliases);
+		await until(() => personal().includes("week left 70%"), "restored quota after catalog recovery");
+		assert.equal(events.length, 5);
 		// External native logout/login and same-workspace member changes must invalidate exactly once.
 		const saved = read();
 		writeFileSync(path, JSON.stringify({ openai: auth.openai }));
 		await until(() => status === "GPT: 未登录" && !modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native logout");
+		assert.doesNotMatch(personal(), /%/);
 		writeFileSync(path, saved);
 		await until(() => status === "GPT: team" && modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native login");
 		writeFileSync(path, JSON.stringify({ ...JSON.parse(saved), [PROVIDER]: fake("workspace-B", 5, undefined, "different") }));
@@ -272,9 +334,14 @@ try {
 	assert.ok(events.every(value => value === undefined));
 	assert.ok(!leak.test(JSON.stringify([messages, screens, manager.getEntries(), events])));
 	assert.equal(unexpected, 0);
+	const closing = run("Personal quota");
+	await until(() => !!quotaScreen, "open quota during shutdown");
 	await quit();
+	await closing;
+	assert.equal(quotaScreen, undefined);
 	assert.equal(status, undefined);
-	if (!quotaPath) {
+	assert.equal(widgets.size, 0);
+	if (!forecastPath) {
 		const stable = snapshot();
 		const transcript = join(dir, "resume.jsonl");
 		const timestamp = new Date().toISOString();
@@ -285,7 +352,7 @@ try {
 		const { ReadOnlyAuthStorage } = await import(pathToFileURL(join(dirname(sdkPath), "core/auth-storage.js")).href);
 		const readOnly = await sdk.ModelRuntime.create({ credentials: new ReadOnlyAuthStorage(path), allowModelNetwork: false });
 		for (const mode of ["resume", "readonly", "rpc", "child"]) {
-			const priorPrompts = prompts;
+			const priorPrompts = prompts, priorUsage = usage.length;
 			if (mode === "child") process.env.PI_SUBAGENT_CHILD = "1";
 			const { session: resumed } = await sdk.createAgentSession({
 				cwd: dir, agentDir: dir, modelRuntime: mode === "readonly" ? readOnly : other, model, noTools: true,
@@ -297,6 +364,7 @@ try {
 			if (mode === "readonly" || mode === "rpc") await resumed.prompt("/gpt");
 			if (mode === "readonly") assert.match(messages.at(-1), /授权存储/);
 			if (mode === "resume") assert.equal(status, "GPT: team");
+			else { await sleep(20); assert.equal(usage.length, priorUsage); }
 			assert.equal(prompts, priorPrompts);
 			await resumed.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			resumed.dispose();
@@ -305,7 +373,7 @@ try {
 		await readOnly.dispose();
 		assert.ok(stable === snapshot() && !leak.test(readFileSync(transcript, "utf8")));
 		assert.equal(status, undefined);
-		assert.equal(exchanges, priorExchanges);
+		assert.equal(exchanges, priorExchanges + 1);
 		assert.equal(events.length, 9);
 
 		// Two independent Pi command runtimes confirm different targets from one shared snapshot.
@@ -347,9 +415,29 @@ try {
 			window.dispose();
 		}
 		assert.ok(footers.every(value => value === undefined));
+
+		// A native renewal initiated by the startup poll belongs to Pi. Shutdown
+		// must not drop a rotated credential or let the retired job dispatch usage.
+		const expired = JSON.parse(read());
+		expired[PROVIDER].expires = 0;
+		writeFileSync(path, JSON.stringify(expired));
+		rotate = { before: expired[PROVIDER], after: fake(expired[PROVIDER].accountId, 8), release: Promise.withResolvers() };
+		const count = usage.length;
+		const { session: renewing } = await sdk.createAgentSession({ cwd: dir, agentDir: dir, modelRuntime, model,
+			noTools: true, sessionManager: sdk.SessionManager.inMemory(dir), resourceLoader: await isolatedLoader() });
+		await renewing.bindExtensions(bindings);
+		await until(() => refreshes === 2, "startup usage renewal");
+		await renewing.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		rotate.release.resolve();
+		await until(() => JSON.parse(read())[PROVIDER].access === rotate.after.access, "native renewal persisted");
+		await sleep(50);
+		assert.equal(usage.length, count);
+		assert.equal(widgets.size, 0);
+		assert.equal(events.length, 11);
+		renewing.dispose();
 	}
 	assert.equal(unexpected + errors.length, 0);
-	console.log(`Pi ${sdk.VERSION} SDK (${quotaPath ? "with quota" : "standalone"}): ${sent.length} mocked requests, ${events.length} empty invalidations, ${refreshes} native refresh, reload and shutdown OK.`);
+	console.log(`Pi ${sdk.VERSION} SDK (${forecastPath ? "with forecast" : "standalone"}): ${sent.length} model, ${usage.length} personal, ${forecasts} community mock requests, ${events.length} empty invalidations, ${refreshes} native refresh, reload and shutdown OK.`);
 } finally {
 	holdRequest?.resolve(); holdQuota?.resolve(); rotate?.release.resolve();
 	session.dispose();

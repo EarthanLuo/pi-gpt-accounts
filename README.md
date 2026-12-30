@@ -1,16 +1,20 @@
 # pi-gpt-accounts
 
-**Keep two ChatGPT workspaces signed in and choose which one Pi uses for its next Codex request.**
+**Check the current ChatGPT plan’s remaining quota and choose which workspace Pi uses for its next Codex request.**
 
 Suppose Pi already uses your personal workspace, `main`. Add `work` without replacing `main`, then choose when to switch. Open `/gpt` in the interactive terminal. Menu actions are in English. Account status, prompts and warnings are in Chinese.
 
-![Pi's GPT account menu showing main as current, work as backup, both unexpired, and Add account](docs/images/menu.png)
+![Pi’s GPT menu with main as current, work as backup, Add account and Personal quota](docs/images/menu.png)
+
+**New in 0.3.0:** online main terminals automatically query the **current** Codex login at startup, even without `pi-gpt-quota`. The extension sends its OAuth authorization and workspace ID to `https://chatgpt.com/backend-api/wham/usage` only. Pi may renew the current login while resolving it. No chat content, aliases or backup credentials go in a usage request. Use `pi --offline` or disable this package to avoid automatic queries. There is no forecast or third-party request here.
+
+If you also use `pi-gpt-quota`, update **both** checkouts before `/reload`. Older versions of that extension still poll personal usage. From 0.3.0, `/quota` and its separate widget show only the community forecast. Neither package requires the other.
 
 **This changes a shared login, not the conversation.** All Pi windows and workers using the same agent directory can pick up the new account. Later requests, including Pi’s own retries, can send existing conversation content under it. Stop other work first. Use separate private agent directories **and separate sessions** for workspaces that must stay isolated. Never share the directory with an untrusted extension or a custom Codex endpoint in another window.
 
 ## Try it from a checkout
 
-This is the local **0.2.0** working tree, not a published release. Tested on Windows 10 x64, Node 22.24.0 and Pi **1.12.0**. Requires Node 22.19+ and the stock Pi 1.12.0 CLI with its built-in `openai-codex` provider and regular writable file store. The version check deliberately fails closed. Other platforms are unverified.
+This is the local **0.3.0** working tree, not a published release. Tested on Windows 10 x64, Node 22.24.0 and Pi **1.12.0**. Requires Node 22.19+ and the stock Pi 1.12.0 CLI with its built-in `openai-codex` provider and regular writable file store. The version check deliberately fails closed. Other platforms are unverified.
 
 On Windows use a private agent directory on a fixed local NTFS drive. Before a write the extension runs a fixed, read-only Windows PowerShell ACL check without a profile. It requires inherited file permissions, a trusted owner and directory access limited to the user, Administrators, SYSTEM and creator-owner rules. It never changes permissions. Do **not** loosen protected ACLs to make a check pass.
 
@@ -33,6 +37,16 @@ Type `/gpt`. An empty store shows **当前未登录**. Press Esc to exit without
 
 For persistent use from this checkout, run `pi install .` once after installing dependencies. If already registered, skip installation. Run `/reload` in each open window. Do not load both a package and its entry file. To stop using the extension, remove the local package registration with `pi remove .` from the same checkout and reload. This does **not** clear saved credentials.
 
+## Check what is left on `main`
+
+![The independent widget below the editor showing 8% of the five-hour allowance and 68% of the weekly allowance left](docs/images/quota.png)
+
+1. In an online terminal with a current built-in `openai-codex` login, check the line below the editor. This example has 8% left for the five-hour window. Only windows returned by ChatGPT appear. This is not API credit, context space or a per-model guarantee.
+2. Choose `/gpt` → **Personal quota** for the cached result, reset times, last request and next scheduled check. Use ↑↓ to scroll. Opening the page sends no request. Press **Enter** there to request a refresh, or **Esc** to return. Leaving the page does not stop an already started refresh.
+3. `↻` shows a local reset time; `~` means it was estimated. **Pending** at the boundary does not mean the plan is full. A failed or expired reading hides the old percentages. If a login is required, add or reauthorize it in `/gpt`.
+
+Automatic checks normally run every five minutes. A reset, a Codex conversation ending at least one minute after the last request, or a detected account switch can bring the next check forward. Switching clears the old balance first. Manual refresh respects a 15-second minimum gap, rate limits and server retry instructions. Repeated requests join any check already running. Sign-in and provider errors pause automatic checks; after fixing the login, use **Enter** in **Personal quota** to retry. Checks never switch accounts.
+
 ## Add `work` without switching
 
 1. In an online Pi window, open `/gpt`. Your existing single login appears as **当前 · main**. If you have none, add your first account as `main`; only when there is no current login does adding make it current.
@@ -47,7 +61,7 @@ Open `/gpt` → **备用 · work** → **Switch to this account**. Read the scop
 
 ![Switch confirmation from main to work warning about shared context, with Back selected above Confirm switch](docs/images/switch.png)
 
-Both images are crops of real Pi 1.12.0 dark-theme menus captured via Windows ConPTY. The accounts, OAuth exchanges and network responses are synthetic. No live account was used.
+All images are crops of real Pi 1.12.0 dark-theme terminal cells captured via Windows ConPTY. The accounts, OAuth exchanges and network responses are synthetic. No live account was used.
 
 - **Rename:** select either account → **Rename**. Use a non-sensitive alias: 1–24 letters or numbers, with `_` or `-` allowed after the first character. Names are case-insensitively unique. `add`, `rename`, `login` and `remove` remain reserved. Aliases appear on screen.
 - **Renew:** select the account → **Reauthorize**. Sign in as the same member of the same workspace. One target per workspace; two members of one workspace cannot be separate switch targets.
@@ -59,7 +73,7 @@ Both images are crops of real Pi 1.12.0 dark-theme menus captured via Windows Co
 - The extension reads the two account files and checks for changes approximately once per second in the main TUI. Browsing does not sign in, renew, switch, write or query usage. There is no model tool, history replay, scheduled rotation or automatic response to quota limits. Old `/gpt` arguments are ignored; don't put personal information on the command line.
 - Sign-in and, when confirmed, renewal use Pi’s OAuth flow with OpenAI. A backup within five minutes of expiry needs renewal before switching. Offline mode blocks sign-in and renewal here. Pi itself still owns authentication for its own requests.
 - Pi's **unencrypted** `auth.json` contains the current `openai-codex` credential and one `pi-gpt-accounts:<fingerprint>` entry per backup. `gpt-accounts.json` maps workspace fingerprints to aliases only. Both live in the agent directory. Protect both files, any interrupted `.tmp` staging files, and the directory itself. Do not share, commit or move them between machines. Reauthorize on a new machine.
-- `pi-gpt-quota` is optional. On an observed change of current member, workspace or sign-in state, this extension emits `pi-gpt-accounts:changed` **without a payload**. The companion may then query personal usage using Pi’s current authorization. It has its own network policy; omit it if you don't want those queries.
+- The account widget and **Personal quota** share a session-only cache. Reload, session replacement and exit discard it. No quota history is written to disk or sent to the model. Queries do not run in RPC, print, JSON or child sessions. A separate window can take about a second to observe a switch. A change to the current member, workspace or sign-in state still emits `pi-gpt-accounts:changed` **without a payload** for existing listeners.
 
 ## If something goes wrong
 

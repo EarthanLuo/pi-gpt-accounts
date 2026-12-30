@@ -188,6 +188,25 @@ test("a fresh menu never grants unannounced network refresh after expiry", async
 	assert.ok(before === packed(dir) && calls === 0);
 });
 
+test("going offline while waiting for a switch lock prevents renewal at use", async () => {
+	const { dir, store, path, b } = await pair();
+	writeFileSync(path, JSON.stringify({ ...json(path), [parked(b.id)]: fake("workspace-B", 1, 0) }));
+	const prior = process.env.PI_OFFLINE;
+	const before = packed(dir);
+	const release = await lockfile.lock(path);
+	let calls = 0;
+	try {
+		const pending = store.use(store.list().profiles[1], async () => { calls++; return fake("workspace-B", 2); });
+		process.env.PI_OFFLINE = " yes ";
+		await release();
+		await assert.rejects(pending, /离线/);
+		assert.equal(calls, 0);
+		assert.ok(packed(dir) === before);
+	} finally {
+		if (prior === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = prior;
+	}
+});
+
 test("fallback aliases remain distinct after removing a different backup", async () => {
 	const { store, labels, a, b } = await pair();
 	await store.add("lab", fake("workspace-C"));

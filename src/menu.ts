@@ -3,9 +3,11 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { AccountError, accountStore, type Profile, unique } from "./accounts.ts";
 import { sameAccount, stale } from "./domain.ts";
-import { offline, signIn } from "./login.ts";
+import { signIn } from "./login.ts";
+import { online } from "./access.ts";
 
 const ADD = "＋ Add account";
+const QUOTA = "Personal quota";
 const SWITCH = "Switch to this account";
 const RENAME = "Rename";
 const LOGIN = "Reauthorize";
@@ -15,7 +17,8 @@ const NEXT = "Next page";
 const status = { fresh: "未过期", expiring: "即将到期", expired: "已过期" };
 const row = (p: Profile, current: boolean) => `${current ? "当前" : "备用"} · ${p.name} · ${status[p.status]}`;
 
-export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OAuthAuth, lifetime: AbortSignal, args: string) {
+export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OAuthAuth, lifetime: AbortSignal,
+	args: string, openQuota: () => Promise<void>) {
 	const { ui } = ctx;
 	const cancel = new AbortController();
 	const signal = AbortSignal.any([lifetime, cancel.signal]);
@@ -62,7 +65,7 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 		const { active, profiles } = state;
 		// Pi's selector scrolls by item count, not by rendered height. Keep rows single-line.
 		const width = Math.max(12, (process.stdout.columns || 80) - 5);
-		const size = Math.min(7, Math.max(1, (process.stdout.rows || 24) - 16));
+		const size = Math.min(7, Math.max(1, (process.stdout.rows || 24) - 17));
 		const pages = Math.max(1, Math.ceil(profiles.length / size));
 		page = Math.min(page, pages - 1);
 		const visible = profiles.slice(page * size, (page + 1) * size);
@@ -72,10 +75,11 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 		});
 		const title = `GPT 账号 · 同一 Pi 目录的所有窗口${active ? "" : "\n当前未登录，首次添加将设为当前账号。"}${notice}`;
 		const navigation = [...(page ? [PREVIOUS] : []), ...(page + 1 < pages ? [NEXT] : [])];
-		const choice = await ui.select(title + (pages > 1 ? `\n${page + 1}/${pages} · 共 ${profiles.length} 个账号` : ""), [...rows, ADD, ...navigation], { signal });
+		const choice = await ui.select(title + (pages > 1 ? `\n${page + 1}/${pages} · 共 ${profiles.length} 个账号` : ""), [...rows, ADD, ...navigation, QUOTA], { signal });
 		notice = "";
 		if (!choice || signal.aborted) return;
 		if (choice === NEXT || choice === PREVIOUS) { page += choice === NEXT ? 1 : -1; continue; }
+		if (choice === QUOTA) { await openQuota(); continue; }
 		if (choice === ADD) {
 			while (!signal.aborted) {
 				const name = await askName(active ? "添加备用账号" : "添加当前账号", profiles);
@@ -115,7 +119,7 @@ export async function menu(ctx: ExtensionContext, dir: string, getAuth: () => OA
 				const renewal = target.status === "fresh" ? "" : "\n将先联网续期。";
 				if (!await confirm(`切换账号 · ${active?.name ?? "未登录"} → ${target.name}\n同一 Pi 目录的所有窗口：后续 Codex 请求可能携带已有对话。已发请求不重放。${renewal}`, "Confirm switch")) continue;
 				const oauth = getAuth();
-				const result = await save(() => store.use(target, offline() ? undefined : oauth.refresh, state));
+				const result = await save(() => store.use(target, online() ? oauth.refresh : undefined, state));
 				if (result.changed && !result.activated) throw new AccountError("已保存续期结果，但未切换。请核对当前窗口状态。");
 				if (!sameAccount(store.list().active, target)) stale();
 				return result.changed ? `已切换到「${target.name}」。` : `「${target.name}」已是当前账号。`;
