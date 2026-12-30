@@ -1,143 +1,357 @@
-// Run with Node's type stripping and an installed Pi SDK entry point. All accounts and network responses are fixtures.
+// Real Pi SDK, native OAuth/request code, scripted UI and in-process fake HTTP only.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { Server, Socket } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import lockfile from "proper-lockfile";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { fixture, fake } from "./fixtures.ts";
+import { accountStore, PROVIDER } from "../src/accounts.ts";
+import { fake, fixture } from "./fixtures.ts";
 
-const sdkPath = process.argv[2];
-const quotaPath = process.argv[3];
-assert.ok(sdkPath, "Pass the path of pi-coding-agent/dist/index.js");
-const { dir, auth } = fixture();
-process.env.PI_CODING_AGENT_DIR = dir;
-delete process.env.PI_OFFLINE;
-const provider = "openai-codex";
-const packages = [resolve(import.meta.dirname, "..")];
-if (quotaPath) packages.unshift(resolve(quotaPath));
-writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages, defaultProvider: provider, transport: "sse" }));
-const b = fake("workspace-B");
-const usage = [];
-const sent = [];
-let forecasts = 0;
-let exchanges = 0;
+assert.ok(process.argv[2], "Pass Pi 1.12.0 dist/index.js [path to pi-gpt-quota]");
+const sdkPath = resolve(process.argv[2]);
+const quotaPath = process.argv[3] && resolve(process.argv[3]);
+const root = resolve(import.meta.dirname, "..");
+const { dir, auth, path } = fixture();
+for (const key of Object.keys(process.env)) {
+	if (!/^(PATH|SystemRoot|WINDIR|COMSPEC)$/i.test(key)) delete process.env[key];
+}
+for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "TEMP", "TMP", "TMPDIR"]) {
+	process.env[key] = dir;
+}
+process.chdir(dir);
+const packages = quotaPath ? [quotaPath, root] : [root];
+writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages, defaultProvider: PROVIDER, transport: "sse" }));
+const read = () => readFileSync(path, "utf8");
+const snapshot = () => [read(), readFileSync(join(dir, "gpt-accounts.json"), "utf8")].join("\n");
+const store = accountStore(dir);
+const a = auth[PROVIDER];
+let b = fake("workspace-B");
+const sent = [], usage = [], events = [], messages = [], screens = [], errors = [];
+let forecasts = 0, exchanges = 0, refreshes = 0, unexpected = 0;
+let holdRequest, holdQuota, rotate, loginFailure = false;
+const blocked = () => { unexpected++; throw new Error("Unexpected I/O"); };
+Socket.prototype.connect = blocked;
+Server.prototype.listen = function (port) {
+	if (port !== 1455) blocked();
+	throw new Error("No callback port in this fixture"); // Pi falls back to manual input.
+};
+globalThis.WebSocket = class { constructor() { blocked(); } };
 globalThis.fetch = async (url, init) => {
 	if (String(url) === "https://auth.openai.com/oauth/token") {
-		assert.equal(init.body.get("code"), "fixture-code");
+		if (init.body.get("grant_type") === "refresh_token") {
+			refreshes++;
+			if (!rotate || init.body.get("refresh_token") !== rotate.before.refresh) blocked();
+			await rotate.release.promise;
+			const value = rotate.after;
+			return Response.json({ access_token: value.access, refresh_token: value.refresh, expires_in: 3600 });
+		}
+		if (init.body.get("code") !== "fixture-code") blocked();
 		exchanges++;
+		if (loginFailure) return new Response("sensitive-diagnostic", { status: 400 });
 		return Response.json({ access_token: b.access, refresh_token: b.refresh, expires_in: 3600 });
 	}
-	if (String(url) === "https://codex-reset.com/api/forecast") {
+	if (String(url) === "https://codex-reset.com/api/forecast" && quotaPath) {
 		forecasts++;
 		return Response.json({ probabilities: { rounded_24h: 20 } });
 	}
 	const headers = new Headers(init.headers);
 	const id = headers.get("chatgpt-account-id");
-	const credential = id === "workspace-B" ? b : auth[provider];
-	assert.equal(headers.get("authorization"), `Bearer ${credential.access}`);
-	if (String(url).endsWith("/wham/usage")) {
+	const credential = [a, b, rotate?.after].find(c => c?.accountId === id && headers.get("authorization") === `Bearer ${c.access}`);
+	if (!credential) blocked();
+	if (String(url) === "https://chatgpt.com/backend-api/wham/usage" && quotaPath) {
 		usage.push(id);
-		return Response.json({ rate_limit: { primary_window: { limit_window_seconds: 604800, used_percent: id === "workspace-B" ? 30 : 80 } } });
+		if (holdQuota && usage.length === 1) await holdQuota.promise;
+		return Response.json({ rate_limit: { primary_window: { limit_window_seconds: 604800, used_percent: id === b.accountId ? 30 : 80 } } });
 	}
-	assert.equal(String(url), "https://chatgpt.com/backend-api/codex/responses");
+	if (String(url) !== "https://chatgpt.com/backend-api/codex/responses") blocked();
 	sent.push(id);
+	if (holdRequest && sent.length === 1) await holdRequest.promise;
 	return new Response('data: {"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[]}}\n\n',
 		{ headers: { "content-type": "text/event-stream" } });
 };
-
-const sdk = await import(pathToFileURL(resolve(sdkPath)).href);
-assert.equal(sdk.getAgentDir(), dir);
+const sdk = await import(pathToFileURL(sdkPath).href);
+assert.equal(sdk.VERSION, "1.12.0");
+assert.ok(sdk.getAgentDir() === dir);
 sdk.initTheme("dark", false);
+// Suppress the browser before creating a runtime, even for synchronous auth callbacks.
+sdk.LoginDialogComponent.prototype.showAuth = function () { this.showDetails(["Simulated sign-in"]); };
+async function isolatedLoader() {
+	const loader = new sdk.DefaultResourceLoader({ cwd: dir, agentDir: dir, noContextFiles: true, noSkills: true, noPromptTemplates: true,
+		extensionFactories: [pi => { pi.events.on("pi-gpt-accounts:changed", value => events.push(value)); }] });
+	await loader.reload();
+	return loader;
+}
+const resourceLoader = await isolatedLoader();
 const modelRuntime = await sdk.ModelRuntime.create({ allowModelNetwork: false });
-const model = modelRuntime.getModels(provider)[0];
+const model = modelRuntime.getModels(PROVIDER)[0];
+const manager = sdk.SessionManager.inMemory(dir);
 const { session } = await sdk.createAgentSession({
-	cwd: dir, agentDir: dir, modelRuntime, model, noTools: true, sessionManager: sdk.SessionManager.inMemory(dir),
+	cwd: dir, agentDir: dir, resourceLoader, modelRuntime, model, noTools: true, sessionManager: manager,
 });
 const other = await sdk.ModelRuntime.create({ allowModelNetwork: false });
-const messages = [];
-let status;
-let choice;
-let cancelLogin = false;
-let widget;
+const theme = { fg: (_color, text) => text, bold: text => text };
+let status, widget, steps = [], cancelLogin = false, cancelSave = false, holdLogin;
+let prompts = 0;
 const ui = {
-	setWidget(_key, make) {
-		widget = make?.({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text });
-	},
+	setWidget(_key, make) { widget = make?.({ requestRender() {} }, theme); },
 	setStatus(key, value) { if (key === "pi-gpt-accounts") status = value; },
 	notify(text) { messages.push(text); },
-	async select(_title, items) { assert.ok(items.includes(choice)); return choice; },
-	async confirm() { return false; },
+	async select(title, items) {
+		prompts++;
+		screens.push(title, ...items);
+		const next = steps.shift();
+		if (next === null) return undefined;
+		const match = items.find(item => item.includes(next));
+		if (!match) { errors.push("Unexpected menu"); return undefined; }
+		return match;
+	},
+	async input() { return steps.shift() ?? undefined; },
 	async custom(factory) {
-		return new Promise((done, reject) => {
-			const dialog = factory({ requestRender() {} }, {}, {}, done);
-			// Replace the browser action before the asynchronous OAuth flow reaches it.
-			dialog.showAuth = () => {};
+		return new Promise(done => {
+			const dialog = factory({ requestRender() {} }, theme, { getKeys: () => [], matches: key => key === "\x1b" }, done);
+			if (!(dialog instanceof sdk.LoginDialogComponent)) {
+				if (cancelSave) setTimeout(() => dialog.handleInput("\x1b"), 40);
+				return;
+			}
 			dialog.showManualInput = async () => {
+				screens.push(...dialog.render(32));
+				if (holdLogin) { holdLogin.entered.resolve(); return holdLogin.input.promise; }
 				if (cancelLogin) { dialog.handleInput("\x1b"); throw new Error("cancel"); }
 				return "fixture-code";
 			};
-			if (!dialog.signal) reject(new Error("Missing native dialog"));
 		});
 	},
 };
-async function send(runtime) {
-	const result = await runtime.completeSimple(model, { messages: [{ role: "user", content: "fixture", timestamp: Date.now() }] },
-		{ transport: "sse", maxRetries: 0, sessionId: "fixture" });
-	assert.equal(result.stopReason, "stop", result.errorMessage);
-}
-try {
-	await session.bindExtensions({ mode: "tui", uiContext: ui, onError: e => messages.push(e.error) });
-	assert.ok(session.extensionRunner.getCommand("gpt"), "Extension was not loaded");
-	assert.equal(status, "GPT: main", messages.join("\n"));
-	await send(other);
-	await session.prompt("/gpt add work");
-	assert.equal(exchanges, 1, messages.join("\n"));
-	assert.equal(status, "GPT: main");
-	cancelLogin = true;
-	await session.prompt("/gpt add cancelled");
-	assert.equal(exchanges, 1);
-	await session.prompt("/gpt remove work"); // Cancelled confirmation.
-	choice = "work";
+async function run(...choices) {
+	steps = choices;
 	await session.prompt("/gpt");
-	assert.equal(status, "GPT: work", messages.join("\n"));
-	await send(modelRuntime);
-	await send(other);
-	if (quotaPath) assert.match(widget.render(120)[0], /周剩余 70%/);
-	await session.prompt("/gpt main");
-	assert.equal(status, "GPT: main", messages.join("\n"));
-	await send(other);
-	assert.deepEqual(sent, ["workspace-A", "workspace-B", "workspace-B", "workspace-A"]);
-	assert.equal(session.model.id, model.id);
-	assert.doesNotMatch(messages.join("\n"), /fixture|workspace-|dummy/);
-	if (quotaPath) {
-		assert.match(widget.render(120)[0], /周剩余 20%/);
-		assert.deepEqual(usage, ["workspace-A", "workspace-B", "workspace-A"]);
-		assert.equal(forecasts, 1);
-	}
-	// A different Pi process changes the shared store. Neither runtime is restarted.
-	execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
-		import { accountStore } from "./src/accounts.ts";
-		const store = accountStore(process.env.PI_CODING_AGENT_DIR);
-		await store.use(store.list().profiles.find(p => p.name === "work"));
-	`], { cwd: packages.at(-1) });
-	await send(modelRuntime);
-	assert.equal(sent.at(-1), "workspace-B");
-	for (let i = 0; i < 40 && status !== "GPT: work"; i++) await sleep(50);
-	assert.equal(status, "GPT: work");
-	if (quotaPath) {
-		assert.deepEqual(usage, ["workspace-A", "workspace-B", "workspace-A", "workspace-B"]);
-		assert.equal(forecasts, 1);
-	}
-	console.log({ pi: sdk.VERSION, status, messages, sent, usage, forecasts, exchanges });
-	await session.reload();
-	assert.equal(status, "GPT: work");
-	assert.equal(session.extensionRunner.getRegisteredCommands().filter(c => c.name === "gpt").length, 1);
-	await session.prompt("/gpt main");
+	assert.equal(steps.length, 0, "Menu exited early");
+	assert.equal(errors.length, 0, "Unexpected menu or runtime error");
+}
+const select = name => run(`备用 · ${name}`, "Switch to this account", "Confirm switch");
+async function send(runtime) {
+	const response = await runtime.completeSimple(model, { messages: [{ role: "user", content: "synthetic prompt", timestamp: Date.now() }] },
+		{ transport: "sse", maxRetries: 0, sessionId: "fixture" });
+	assert.equal(response.stopReason, "stop");
+}
+async function until(check, label) {
+	for (let i = 0; i < 150; i++) { if (check()) return; await sleep(25); }
+	assert.fail(`Timed out: ${label}`);
+}
+const bindings = { mode: "tui", uiContext: ui, onError: () => errors.push("host error") };
+const leak = /fixture|workspace-|member-|dummy|sensitive-diagnostic|auth\.openai|eyJ|[a-f0-9]{24}/;
+const quit = () => session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+try {
+	holdQuota = Promise.withResolvers();
+	await session.bindExtensions(bindings);
+	assert.ok(session.extensionRunner.getCommand("gpt"));
+	assert.ok(!session.getAllTools().some(t => /gpt|account/.test(t.name)));
 	assert.equal(status, "GPT: main");
-	console.log("Reload OK: one /gpt, switched back to main.");
+	if (quotaPath) await until(() => usage.length === 1, "initial quota");
+	const before = read();
+	steps = [null];
+	await session.prompt("/gpt add ignored");
+	assert.equal(steps.length, 0);
+	assert.ok(screens[0].includes("已忽略参数"));
+	assert.ok(before === read() && exchanges === 0);
+	await run("Add account", "work");
+	assert.equal(exchanges, 1);
+	assert.equal(status, "GPT: main");
+	const both = snapshot();
+	cancelLogin = true;
+	await run("Add account", "cancelled", null, null);
+	await run("备用 · work", "Reauthorize", null, null);
+	assert.equal(exchanges, 1);
+	cancelLogin = false;
+	loginFailure = true;
+	await run("备用 · work", "Reauthorize");
+	assert.match(messages.at(-1), /登录失败/);
+	loginFailure = false;
+	await run("备用 · work", "Remove backup account", null, "Rename", null, "Switch to this account", "Back", null, null);
+	const release = await lockfile.lock(path);
+	cancelSave = true;
+	try { await select("work"); } finally { cancelSave = false; await release(); }
+	assert.match(messages.at(-1), /已取消等待/);
+	assert.ok(snapshot() === both);
+	assert.equal(events.length, 0);
+	b = fake("workspace-B", 2);
+	await run("备用 · work", "Reauthorize");
+	assert.ok(JSON.parse(read())[`pi-gpt-accounts:${store.list().profiles[1].id}`].access === b.access);
+	await run("备用 · work", "Rename", "team");
+	assert.equal(events.length, 0);
+
+	// Keep one request in flight across the switch. The two later resolutions must use B.
+	holdRequest = Promise.withResolvers();
+	const pending = send(other);
+	await until(() => sent.length === 1, "first dispatched request");
+	await select("team");
+	assert.equal(status, "GPT: team");
+	await Promise.all([send(modelRuntime), send(other)]);
+	holdRequest.resolve();
+	await pending;
+	if (quotaPath) await until(() => widget.render(120)[0].includes("周剩余 70%"), "new quota");
+	holdQuota.resolve();
+	await sleep(40);
+	if (quotaPath) assert.match(widget.render(120)[0], /周剩余 70%/);
+	await select("main");
+	await send(other);
+	assert.ok(sent.join() === [a.accountId, b.accountId, b.accountId, a.accountId].join());
+	assert.equal(session.model.id, model.id);
+	if (quotaPath) await until(() => widget.render(120)[0].includes("周剩余 20%"), "restored quota");
+	assert.equal(events.length, 2);
+
+	// Another process uses the shared file. Request resolution does not wait for the footer poll.
+	execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
+		import { accountStore } from ${JSON.stringify(pathToFileURL(join(root, "src/accounts.ts")).href)};
+		const store = accountStore(process.env.PI_CODING_AGENT_DIR);
+		await store.use(store.list().profiles[1]);`], { cwd: dir, stdio: "ignore" });
+	await send(modelRuntime);
+	assert.ok(sent.at(-1) === b.accountId);
+	await until(() => status === "GPT: team", "external switch");
+	assert.equal(events.length, 3);
+	if (quotaPath) {
+		await until(() => usage.length === 4, "external quota");
+		assert.ok(usage.join() === [a.accountId, b.accountId, a.accountId, b.accountId].join());
+		assert.equal(forecasts, 1);
+	}
+	// Pi's own request refresh holds the same file lock. A switch parks the new token.
+	rotate = { before: b, after: fake("workspace-B", 3), release: Promise.withResolvers() };
+	writeFileSync(path, JSON.stringify({ ...JSON.parse(read()), [PROVIDER]: { ...b, expires: 0 } }));
+	const refreshing = send(other);
+	await until(() => refreshes === 1, "native refresh");
+	const switching = select("main");
+	await sleep(80);
+	assert.equal(status, "GPT: team");
+	rotate.release.resolve();
+	await Promise.all([refreshing, switching]);
+	assert.equal(status, "GPT: main");
+	assert.ok(JSON.parse(read())[`pi-gpt-accounts:${store.list().profiles[1].id}`].access === rotate.after.access);
+	assert.equal(refreshes, 1);
+	await send(other);
+	assert.ok(sent.at(-1) === a.accountId);
+	assert.equal(events.length, 4);
+	const stable = snapshot();
+	assert.equal(manager.getEntries().filter(e => ["custom", "custom_message", "message"].includes(e.type)).length, 0);
+	const first = manager.appendMessage({ role: "user", content: "branch one", timestamp: Date.now() });
+	manager.appendMessage({ role: "user", content: "branch two", timestamp: Date.now() });
+	const leaf = manager.getLeafId();
+	await session.navigateTree(first, { summarize: false });
+	assert.notEqual(manager.getLeafId(), leaf);
+	// A late answer from the old UI cannot commit or start another exchange.
+	holdLogin = { entered: Promise.withResolvers(), input: Promise.withResolvers() };
+	const priorExchanges = exchanges;
+	const interrupted = run("备用 · team", "Reauthorize");
+	await holdLogin.entered.promise;
+	await session.reload();
+	holdLogin.input.resolve("fixture-code");
+	await interrupted;
+	holdLogin = undefined;
+	assert.equal(exchanges, priorExchanges);
+	assert.equal(session.extensionRunner.getRegisteredCommands().filter(c => c.name === "gpt").length, 1);
+	assert.equal(status, "GPT: main");
+	assert.ok(snapshot() === stable && events.length === 4);
+	await select("team");
+	await run("备用 · main", "Remove backup account", "Confirm removal");
+	assert.equal(store.list().profiles.length, 1);
+	assert.equal(events.length, 5);
+	if (!quotaPath) {
+		// External native logout/login and same-workspace member changes must invalidate exactly once.
+		const saved = read();
+		writeFileSync(path, JSON.stringify({ openai: auth.openai }));
+		await until(() => status === "GPT: 未登录" && !modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native logout");
+		writeFileSync(path, saved);
+		await until(() => status === "GPT: team" && modelRuntime.getProviderAuthStatus(PROVIDER).configured, "native login");
+		writeFileSync(path, JSON.stringify({ ...JSON.parse(saved), [PROVIDER]: fake("workspace-B", 5, undefined, "different") }));
+		await until(() => events.length === 8, "same-workspace member change");
+		writeFileSync(path, saved);
+		await until(() => events.length === 9, "restored member");
+	}
+	assert.ok(events.every(value => value === undefined));
+	assert.ok(!leak.test(JSON.stringify([messages, screens, manager.getEntries(), events])));
+	assert.equal(unexpected, 0);
+	await quit();
+	assert.equal(status, undefined);
+	if (!quotaPath) {
+		const stable = snapshot();
+		const transcript = join(dir, "resume.jsonl");
+		const timestamp = new Date().toISOString();
+		writeFileSync(transcript, [
+			{ type: "session", version: 3, id: "synthetic", cwd: dir, timestamp },
+			{ type: "message", id: "aaaabbbb", parentId: null, timestamp, message: { role: "user", content: "/gpt remove team", timestamp: Date.now() } },
+		].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+		const { ReadOnlyAuthStorage } = await import(pathToFileURL(join(dirname(sdkPath), "core/auth-storage.js")).href);
+		const readOnly = await sdk.ModelRuntime.create({ credentials: new ReadOnlyAuthStorage(path), allowModelNetwork: false });
+		for (const mode of ["resume", "readonly", "rpc", "child"]) {
+			const priorPrompts = prompts;
+			if (mode === "child") process.env.PI_SUBAGENT_CHILD = "1";
+			const { session: resumed } = await sdk.createAgentSession({
+				cwd: dir, agentDir: dir, modelRuntime: mode === "readonly" ? readOnly : other, model, noTools: true,
+				sessionManager: sdk.SessionManager.open(transcript), sessionStartEvent: { reason: "resume", type: "session_start" },
+				resourceLoader: await isolatedLoader(),
+			});
+			await resumed.bindExtensions({ ...bindings, mode: mode === "rpc" ? "rpc" : "tui" });
+			assert.equal(!!resumed.extensionRunner.getCommand("gpt"), mode !== "child");
+			if (mode === "readonly" || mode === "rpc") await resumed.prompt("/gpt");
+			if (mode === "readonly") assert.match(messages.at(-1), /授权存储/);
+			if (mode === "resume") assert.equal(status, "GPT: team");
+			assert.equal(prompts, priorPrompts);
+			await resumed.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			resumed.dispose();
+			delete process.env.PI_SUBAGENT_CHILD;
+		}
+		await readOnly.dispose();
+		assert.ok(stable === snapshot() && !leak.test(readFileSync(transcript, "utf8")));
+		assert.equal(status, undefined);
+		assert.equal(exchanges, priorExchanges);
+		assert.equal(events.length, 9);
+
+		// Two independent Pi command runtimes confirm different targets from one shared snapshot.
+		await store.add("left", fake("workspace-C"));
+		await store.add("right", fake("workspace-D"));
+		const windows = [], footers = [], results = [];
+		const barrier = Promise.withResolvers();
+		let confirmations = 0;
+		for (const [i, name] of ["left", "right"].entries()) {
+			const { session: window } = await sdk.createAgentSession({ cwd: dir, agentDir: dir, modelRuntime: i ? other : modelRuntime,
+				model, noTools: true, sessionManager: sdk.SessionManager.inMemory(dir), resourceLoader: await isolatedLoader() });
+			const choices = [`备用 · ${name}`, "Switch to this account", "Confirm switch"];
+			await window.bindExtensions({ ...bindings, uiContext: { ...ui,
+				setStatus(key, value) { if (key === "pi-gpt-accounts") footers[i] = value; },
+				notify(message) { results.push(message); },
+				async select(_title, items) {
+					const next = choices.shift();
+					if (next === "Confirm switch") {
+						if (++confirmations === 2) barrier.resolve();
+						await barrier.promise;
+					}
+					return items.find(item => item.includes(next));
+				},
+			} });
+			windows.push(window);
+		}
+		const simultaneous = Promise.all(windows.map(window => window.prompt("/gpt")));
+		await until(() => confirmations === 2, "competing Pi windows");
+		await simultaneous;
+		assert.equal(results.filter(msg => msg.includes("已切换")).length, 1);
+		assert.equal(results.filter(msg => msg.includes("变化")).length, 1);
+		const winner = store.list().active.name;
+		assert.ok(["left", "right"].includes(winner) && store.list().profiles.length === 3);
+		await until(() => footers.length === 2 && footers.every(value => value === `GPT: ${winner}`), "both footers converge");
+		assert.ok(events.length === 11 && events.every(value => value === undefined));
+		assert.ok(!leak.test(JSON.stringify(results)));
+		for (const window of windows) {
+			await window.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			window.dispose();
+		}
+		assert.ok(footers.every(value => value === undefined));
+	}
+	assert.equal(unexpected + errors.length, 0);
+	console.log(`Pi ${sdk.VERSION} SDK (${quotaPath ? "with quota" : "standalone"}): ${sent.length} mocked requests, ${events.length} empty invalidations, ${refreshes} native refresh, reload and shutdown OK.`);
 } finally {
-	await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+	holdRequest?.resolve(); holdQuota?.resolve(); rotate?.release.resolve();
 	session.dispose();
 	await Promise.all([modelRuntime.dispose(), other.dispose()]);
 }

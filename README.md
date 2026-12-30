@@ -1,41 +1,74 @@
 # pi-gpt-accounts
 
-Manual ChatGPT account switching for Pi's built-in `openai-codex` provider. The interactive UI is in Chinese. No model change, per-project settings, automatic rotation, or automatic retries.
+**Keep two ChatGPT workspaces signed in and choose which one Pi uses for its next Codex request.**
 
-## Install
+Suppose Pi already uses your personal workspace, `main`. Add `work` without replacing `main`, then choose when to switch. Open `/gpt` in the interactive terminal. Menu actions are in English. Account status, prompts and warnings are in Chinese.
 
-Tested on Windows with Node 22.24.0 and Pi 1.12.0. Requires Node 22.19+ and Pi's regular file-backed authentication. Other platforms and Pi versions are unverified. Run in the checkout:
+![Pi's GPT account menu showing main as current, work as backup, both unexpired, and Add account](docs/images/menu.png)
+
+**This changes a shared login, not the conversation.** All Pi windows and workers using the same agent directory can pick up the new account. Later requests, including Pi’s own retries, can send existing conversation content under it. Stop other work first. Use separate private agent directories **and separate sessions** for workspaces that must stay isolated. Never share the directory with an untrusted extension or a custom Codex endpoint in another window.
+
+## Try it from a checkout
+
+This is the local **0.2.0** working tree, not a published release. Tested on Windows 10 x64, Node 22.24.0 and Pi **1.12.0**. Requires Node 22.19+ and the stock Pi 1.12.0 CLI with its built-in `openai-codex` provider and regular writable file store. The version check deliberately fails closed. Other platforms are unverified.
+
+On Windows use a private agent directory on a fixed local NTFS drive. Before a write the extension runs a fixed, read-only Windows PowerShell ACL check without a profile. It requires inherited file permissions, a trusted owner and directory access limited to the user, Administrators, SYSTEM and creator-owner rules. It never changes permissions. Do **not** loosen protected ACLs to make a check pass.
+
+From the checkout, if this extension isn't already registered:
 
 ```sh
 npm ci --ignore-scripts
-pi install .
+pi -e ./index.ts
 ```
 
-Run `/reload` once in each open Pi window. If you have no login yet, start with `/login openai-codex`. Your existing account appears as `main`; loading the extension does not rewrite it.
-
-## Use
-
-1. Run `/gpt add work` and finish Pi's browser login with the other ChatGPT account. If the browser picks the existing login, use the sign-in link in a private window. Esc cancels. Adding a backup does not switch away from the current account.
-2. Run `/gpt work` or pick the other name in `/gpt`. Check the footer (`GPT: work`), then send a message. With a compatible `pi-gpt-quota` installed, check `/quota` too.
-3. Run `/gpt main` to switch back. The footer and new requests in other Pi windows using the same agent directory follow the switch. Already dispatched requests keep their original authentication.
-
-`/gpt rename home` renames the active account. `/gpt login work` renews only that account, checking the user and workspace. `/gpt remove work` asks for confirmation before removing an inactive login from the local store; this does not revoke it remotely. Use non-sensitive aliases (1–24 letters, numbers, `_`, `-`; start with a letter or number). They can appear in the UI and command history.
-
-**Do not use `/login openai-codex` to add a second login.** That native command replaces the active credential. Native `/logout` removes the selected entry. There is no hidden duplicate to recover it from. Use `/gpt` to manage saved accounts. One login per distinct ChatGPT workspace is supported; different members of one workspace are not separate switch targets.
-
-## Scope and storage
-
-- The switch is global to one Pi agent directory (`PI_CODING_AGENT_DIR`, normally `~/.pi/agent`), including subagents that resolve credentials from it. It does not switch `openai`, the ChatGPT website, Codex CLI, API keys, or independent SDK credential stores. Use the standard Pi CLI; custom endpoints, linked files, and externally managed credential stores are unsupported.
-- Stop any retries first. Other windows may be working: their next requests can send existing conversation context under the new account. Use separate sessions and agent directories for accounts that must stay isolated. The extension does not check plan eligibility or quota. Use accounts and workspaces you are authorized to use.
-- Pi keeps the active OAuth credential in `auth.json` under `openai-codex`. Inactive OAuth credentials live in that same file as `pi-gpt-accounts:<workspace fingerprint>`; these can appear in Pi's logout list. `gpt-accounts.json` maps fingerprints to aliases without storing tokens. Treat both files as private. Pi's auth store is **not encrypted**. Keep the agent directory private, including its inherited Windows permissions. Do not commit, share, or copy these files to another machine.
-- Pi 1.12's credential store lock serializes swaps and token rotation. A switch parks the latest active credential and moves the selected one into place in a single file replacement. Expiring backups are refreshed with Pi's OAuth method first. A failed refresh leaves the old selection in place. Recheck this storage contract and run the smoke test before upgrading Pi.
-- In the TUI, file change checks run approximately once per second. A change of active workspace emits `pi-gpt-accounts:changed` without a payload; the optional quota extension can then discard an old result and request a new one. The switcher itself makes no quota queries.
-
-## Verify from source
+For a **disposable, offline** first look instead, in Git Bash:
 
 ```sh
-npm test
-node --experimental-strip-types test/pi-smoke.mjs <path-to-pi-coding-agent/dist/index.js> [path-to-pi-gpt-quota]
+trial="$(mktemp -d)" && pi --agent-dir "$(cygpath -w "$trial")" --offline --no-session \
+  --no-mcp --no-builtin-tools --no-context-files --no-skills --no-prompt-templates \
+  --no-themes --no-extensions -e ./index.ts
 ```
 
-The SDK check uses a temporary agent directory, synthetic credentials, an in-process UI adapter and simulated HTTP responses. It exercises Pi package loading, browser OAuth callbacks without launching a browser, cancellation, command dispatch, header selection across two runtimes, an external process switch, reload and, optionally, the quota widget. It is not a live subscription test. To verify a real installation, follow the three steps under **Use**. Reauthorize on a new machine instead of restoring credentials.
+Type `/gpt`. An empty store shows **当前未登录**. Press Esc to exit without adding anything. This trial does not copy your logins. Do not send prompts; `--offline` is not a network sandbox. For a full demonstration without real accounts, run the [isolated TUI test](DEVELOPMENT.md#real-terminal).
+
+For persistent use from this checkout, run `pi install .` once after installing dependencies. If already registered, skip installation. Run `/reload` in each open window. Do not load both a package and its entry file. To stop using the extension, remove the local package registration with `pi remove .` from the same checkout and reload. This does **not** clear saved credentials.
+
+## Add `work` without switching
+
+1. In an online Pi window, open `/gpt`. Your existing single login appears as **当前 · main**. If you have none, add your first account as `main`; only when there is no current login does adding make it current.
+2. Choose **＋ Add account**, enter `work`, and complete Pi’s browser sign-in for a different workspace. Check the browser’s selected user and workspace. You can copy the login link using the key shown and open it in a private browser window. Prefer the automatic loopback callback. If necessary, paste the redirect into the **hidden login input only**, never into chat. Use a trusted terminal; other extensions can observe keystrokes and clipboard contents may persist.
+3. Check that the footer still says **GPT: main**. Open `/gpt` again: **备用 · work** is the backup. **未过期 / 即将到期 / 已过期** describe the locally stored expiry, not a live access or quota check.
+
+**Do not use `/login openai-codex` to add a second login.** Pi's command replaces the active credential. Native `/logout` removes the selected local entry, including backups listed under internal provider names. Neither is an undo mechanism. Only use accounts you are authorized to use.
+
+## Switch and switch back
+
+Open `/gpt` → **备用 · work** → **Switch to this account**. Read the scope, move off the default **Back**, then choose **Confirm switch**. Look for **GPT: work**. To undo, repeat with **备用 · main**. The extension does not change the model, the separate `openai` provider, Codex CLI or the website. It never sends, cancels or replays a model request.
+
+![Switch confirmation from main to work warning about shared context, with Back selected above Confirm switch](docs/images/switch.png)
+
+Both images are crops of real Pi 1.12.0 dark-theme menus captured via Windows ConPTY. The accounts, OAuth exchanges and network responses are synthetic. No live account was used.
+
+- **Rename:** select either account → **Rename**. Use a non-sensitive alias: 1–24 letters or numbers, with `_` or `-` allowed after the first character. Names are case-insensitively unique. `add`, `rename`, `login` and `remove` remain reserved. Aliases appear on screen.
+- **Renew:** select the account → **Reauthorize**. Sign in as the same member of the same workspace. One target per workspace; two members of one workspace cannot be separate switch targets.
+- **Remove:** choose a backup → **Remove backup account** → **Confirm removal**. This deletes the local backup for all windows, not the remote authorization. You must sign in again to restore it. The current login cannot be removed here.
+- **Cancel:** Esc goes back one menu level; at the root it exits. Sign-in times out after five minutes. While saving, cancelling the wait stops a pending switch. A refresh already sent may have rotated the token, so Pi’s result is saved back to the backup when safe. A completed write cannot be cancelled.
+
+## What runs, and where does the data go?
+
+- The extension reads the two account files and checks for changes approximately once per second in the main TUI. Browsing does not sign in, renew, switch, write or query usage. There is no model tool, history replay, scheduled rotation or automatic response to quota limits. Old `/gpt` arguments are ignored; don't put personal information on the command line.
+- Sign-in and, when confirmed, renewal use Pi’s OAuth flow with OpenAI. A backup within five minutes of expiry needs renewal before switching. Offline mode blocks sign-in and renewal here. Pi itself still owns authentication for its own requests.
+- Pi's **unencrypted** `auth.json` contains the current `openai-codex` credential and one `pi-gpt-accounts:<fingerprint>` entry per backup. `gpt-accounts.json` maps workspace fingerprints to aliases only. Both live in the agent directory. Protect both files, any interrupted `.tmp` staging files, and the directory itself. Do not share, commit or move them between machines. Reauthorize on a new machine.
+- `pi-gpt-quota` is optional. On an observed change of current member, workspace or sign-in state, this extension emits `pi-gpt-accounts:changed` **without a payload**. The companion may then query personal usage using Pi’s current authorization. It has its own network policy; omit it if you don't want those queries.
+
+## If something goes wrong
+
+| Symptom | What to do |
+| --- | --- |
+| Account or authorization changed | Another window may have committed first. Reopen `/gpt`, check the current row and decide again. |
+| Renewal failed or could not be saved | The extension does not switch on failed renewal. The remote service may already have rotated the backup. Check `/gpt`, then reauthorize the affected account instead of repeatedly switching. |
+| Removal succeeded but alias cleanup failed | The login is already removed. An unused alias is not a credential. Don't repeat the removal. |
+| **状态未知**, conflicting slots or damaged files | Stop writes. Check the agent directory, permissions and configuration privately. Do not paste file contents into chat or use `/logout` to guess which entry to delete. Resolve conflicts offline with a trusted administrator. |
+| Missing menu or stale model list | Use the main, idle Pi 1.12.0 TUI. Check for duplicate installations and reload. Runtime keys, custom endpoints, linked files and nonstandard credential stores are unsupported. |
+
+See [design decisions](PHILOSOPHY.md), [developer guide and validation](DEVELOPMENT.md), [version history](CHANGELOG.md) and [issues](https://github.com/EarthanLuo/pi-gpt-accounts/issues). Report only redacted symptoms and version information.

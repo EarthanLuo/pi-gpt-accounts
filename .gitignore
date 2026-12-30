@@ -4,3 +4,5 @@ node_modules/
 *.log
 auth.json*
 gpt-accounts.json*
+test/.tools/
+test/.pi-smoke-*/
